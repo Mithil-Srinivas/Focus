@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.focus.assistant.FocusApplication
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
+import com.focus.assistant.data.model.WidgetView
 import com.focus.assistant.data.prefs.FocusSettings
 import com.focus.assistant.data.repo.ActionOutcome
 import com.focus.assistant.data.repo.DashboardSnapshot
@@ -74,6 +76,7 @@ import com.focus.assistant.ui.theme.FocusBg
 import com.focus.assistant.ui.theme.FocusMuted
 import com.focus.assistant.ui.theme.FocusOverdue
 import com.focus.assistant.ui.theme.FocusSurface
+import com.focus.assistant.ui.theme.FocusSurfaceAlt
 import com.focus.assistant.ui.theme.FocusText
 import com.focus.assistant.ui.theme.FocusTheme
 import com.focus.assistant.ui.theme.TodoistRed
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
             FocusTheme {
                 val settings by app.preferences.settingsFlow.collectAsState(initial = FocusSettings())
                 var snapshot by remember { mutableStateOf(DashboardSnapshot(null, null, 0)) }
+                var activeView by remember { mutableStateOf(WidgetView.TODAY) }
                 var refreshing by remember { mutableStateOf(false) }
                 var showSettings by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
@@ -112,8 +116,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(Unit) {
+                    val saved = app.preferences.current()
+                    activeView = saved.widgetView
                     snapshot = app.repository.getCachedSnapshot()
-                    if (app.preferences.current().isConfigured) {
+                    if (saved.isConfigured) {
                         reload(triggerSync = false)
                     } else {
                         showSettings = true
@@ -123,7 +129,15 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     settings = settings,
                     snapshot = snapshot,
+                    activeView = activeView,
                     refreshing = refreshing,
+                    onSelectView = { view ->
+                        activeView = view
+                        scope.launch {
+                            app.preferences.update(widgetView = view)
+                            FocusGlanceWidget.updateAllWidgets(this@MainActivity)
+                        }
+                    },
                     onRefresh = { scope.launch { reload(triggerSync = true) } },
                     onOpenSettings = { showSettings = true },
                     onQuickCapture = {
@@ -183,13 +197,17 @@ class MainActivity : ComponentActivity() {
 private fun MainScreen(
     settings: FocusSettings,
     snapshot: DashboardSnapshot,
+    activeView: WidgetView,
     refreshing: Boolean,
+    onSelectView: (WidgetView) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onQuickCapture: () -> Unit,
     onComplete: (TaskDto) -> Unit,
     onOpenTask: (TaskDto) -> Unit,
 ) {
+    val syncedClock = remember(snapshot.cachedAtIso) { formatClock(snapshot.cachedAtIso) }
+
     Scaffold(
         containerColor = FocusBg,
         topBar = {
@@ -199,8 +217,9 @@ private fun MainScreen(
                         Text("Focus", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
                         val sub = when {
                             refreshing -> "Syncing…"
-                            snapshot.pendingCount > 0 -> "${snapshot.pendingCount} offline action(s) queued"
-                            snapshot.lastError != null -> "Offline · showing cache"
+                            snapshot.pendingCount > 0 -> "${snapshot.pendingCount} offline queued"
+                            snapshot.lastError != null -> "Offline · cached ${syncedClock ?: ""}".trim()
+                            syncedClock != null -> "Synced $syncedClock"
                             else -> "Todoist + ClickUp"
                         }
                         Text(sub, fontSize = 11.sp, color = FocusMuted)
@@ -259,85 +278,125 @@ private fun MainScreen(
             return@Scaffold
         }
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (data.overdue.isNotEmpty()) {
-                item { SectionHeader("Overdue", data.overdue.size, FocusOverdue) }
-                items(data.overdue, key = { it.id }) { task ->
-                    TaskCard(task, isOverdue = true, onComplete = onComplete, onOpen = onOpenTask)
-                }
-                item { Spacer(Modifier.height(6.dp)) }
-            }
-
-            item { SectionHeader("Today", data.today.size, FocusMuted) }
-            if (data.today.isEmpty()) {
-                item {
-                    Text("All clear for today.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
-                }
-            } else {
-                items(data.today, key = { it.id }) { task ->
-                    TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+            // Switchable view tabs mirroring the Niagara widget
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(FocusSurface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WidgetView.entries.forEach { view ->
+                    FilterChip(
+                        selected = view == activeView,
+                        onClick = { onSelectView(view) },
+                        label = { Text(view.shortLabel, fontSize = 12.sp) },
+                    )
                 }
             }
 
-            item { Spacer(Modifier.height(6.dp)) }
-            item { SectionHeader("Upcoming", data.upcoming.size, FocusMuted) }
-            if (data.upcoming.isEmpty()) {
-                item {
-                    Text("Nothing upcoming.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
-                }
-            } else {
-                items(data.upcoming, key = { it.id }) { task ->
-                    TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
-                }
-            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when (activeView) {
+                    WidgetView.TODAY -> {
+                        if (data.overdue.isNotEmpty()) {
+                            item { SectionHeader("Overdue", data.overdue.size, FocusOverdue) }
+                            items(data.overdue, key = { it.id }) { task ->
+                                TaskCard(task, isOverdue = true, onComplete = onComplete, onOpen = onOpenTask)
+                            }
+                            item { Spacer(Modifier.height(6.dp)) }
+                        }
+                        item { SectionHeader("Today", data.today.size, FocusMuted) }
+                        if (data.today.isEmpty()) {
+                            item {
+                                Text("All clear for today.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                        } else {
+                            items(data.today, key = { it.id }) { task ->
+                                TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+                            }
+                        }
+                    }
 
-            val inbox = data.unscheduled.filter { it.source == "todoist" }
-            if (inbox.isNotEmpty()) {
-                item { Spacer(Modifier.height(6.dp)) }
-                item { SectionHeader("Inbox / No Date", inbox.size, FocusMuted) }
-                items(inbox, key = { it.id }) { task ->
-                    TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
-                }
-            }
+                    WidgetView.UPCOMING -> {
+                        item { SectionHeader("Upcoming", data.upcoming.size, FocusMuted) }
+                        if (data.upcoming.isEmpty()) {
+                            item {
+                                Text("Nothing upcoming.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                        } else {
+                            items(data.upcoming, key = { it.id }) { task ->
+                                TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+                            }
+                        }
+                    }
 
-            if (data.activeProjects.isNotEmpty()) {
-                item { Spacer(Modifier.height(6.dp)) }
-                item { SectionHeader("Active Projects", data.activeProjects.size, FocusMuted) }
-                items(data.activeProjects, key = { it.project.id }) { summary ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = FocusSurface,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(8.dp)
-                                    .background(ClickUpViolet, CircleShape)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(summary.project.name, color = FocusText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                summary.project.parentName?.let {
-                                    Text(it, color = FocusMuted, fontSize = 11.sp)
+                    WidgetView.PROJECTS -> {
+                        item { SectionHeader("ClickUp Projects", data.activeProjects.size, FocusMuted) }
+                        if (data.activeProjects.isEmpty()) {
+                            item {
+                                Text("No active ClickUp projects synced.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                        } else {
+                            items(data.activeProjects, key = { it.project.id }) { summary ->
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = FocusSurfaceAlt,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(8.dp)
+                                                    .background(ClickUpViolet, CircleShape)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(summary.project.name, color = FocusText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                                summary.project.parentName?.let {
+                                                    Text(it, color = FocusMuted, fontSize = 11.sp)
+                                                }
+                                            }
+                                            Text("${summary.project.openTaskCount}", color = FocusMuted, fontSize = 12.sp)
+                                        }
+                                    }
+                                    summary.tasks.forEach { task ->
+                                        TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+                                    }
                                 }
                             }
-                            Text("${summary.project.openTaskCount}", color = FocusMuted, fontSize = 12.sp)
+                        }
+                    }
+
+                    WidgetView.INBOX -> {
+                        val inbox = data.unscheduled.filter { it.source == "todoist" }
+                        item { SectionHeader("Inbox / No Date", inbox.size, FocusMuted) }
+                        if (inbox.isEmpty()) {
+                            item {
+                                Text("Inbox is empty.", color = FocusMuted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                            }
+                        } else {
+                            items(inbox, key = { it.id }) { task ->
+                                TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+                            }
                         }
                     }
                 }
-            }
 
-            item { Spacer(Modifier.height(72.dp)) }
+                item { Spacer(Modifier.height(72.dp)) }
+            }
         }
     }
 }
@@ -363,7 +422,8 @@ private fun TaskCard(
     onOpen: (TaskDto) -> Unit,
 ) {
     val dotColor = if (task.source == "clickup") ClickUpViolet else TodoistRed
-    val dueText = formatTaskDue(task)
+    val dueText = formatTaskDueDateOnly(task)
+    val timeOnly = formatTimeOnly(task)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -411,6 +471,21 @@ private fun TaskCard(
                     )
                 }
             }
+            if (timeOnly != null) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = FocusSurfaceAlt,
+                ) {
+                    Text(
+                        text = timeOnly,
+                        color = if (isOverdue) FocusOverdue else FocusText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -421,10 +496,10 @@ private fun SettingsDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, WidgetStyle, Boolean) -> Unit,
 ) {
-    var url by remember { mutableStateOf(current.apiBaseUrl) }
-    var token by remember { mutableStateOf(current.bearerToken) }
-    var style by remember { mutableStateOf(current.widgetStyle) }
-    var notifications by remember { mutableStateOf(current.notificationsEnabled) }
+    var url by remember(current) { mutableStateOf(current.apiBaseUrl) }
+    var token by remember(current) { mutableStateOf(current.bearerToken) }
+    var style by remember(current) { mutableStateOf(current.widgetStyle) }
+    var notifications by remember(current) { mutableStateOf(current.notificationsEnabled) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -483,33 +558,36 @@ private fun SettingsDialog(
     )
 }
 
-private fun formatTaskDue(task: TaskDto): String? {
+private fun formatClock(iso: String?): String? {
+    if (iso.isNullOrBlank()) return null
+    val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return null
+    return instant.atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("h:mm a"))
+}
+
+private fun formatTimeOnly(task: TaskDto): String? {
+    if (!task.hasDueTime || task.dueDatetime.isNullOrBlank()) return null
+    val instant = runCatching { Instant.parse(task.dueDatetime) }.getOrNull() ?: return null
+    return instant.atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("h:mm a"))
+}
+
+private fun formatTaskDueDateOnly(task: TaskDto): String? {
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
 
-    if (task.hasDueTime && !task.dueDatetime.isNullOrBlank()) {
-        val instant = runCatching { Instant.parse(task.dueDatetime) }.getOrNull()
-        if (instant != null) {
-            val zdt = instant.atZone(zone)
-            val timeStr = zdt.format(DateTimeFormatter.ofPattern("h:mm a"))
-            val diff = ChronoUnit.DAYS.between(today, zdt.toLocalDate())
-            return when (diff) {
-                0L -> "Today · $timeStr"
-                1L -> "Tomorrow · $timeStr"
-                -1L -> "Yesterday · $timeStr"
-                else -> "${zdt.format(DateTimeFormatter.ofPattern("MMM d"))} · $timeStr"
-            }
-        }
-    }
+    val targetDate = if (task.hasDueTime && !task.dueDatetime.isNullOrBlank()) {
+        runCatching { Instant.parse(task.dueDatetime).atZone(zone).toLocalDate() }.getOrNull()
+    } else {
+        task.dueDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    } ?: return task.dueDate
 
-    val rawDate = task.dueDate ?: return null
-    val parsed = runCatching { LocalDate.parse(rawDate) }.getOrNull() ?: return rawDate
-    val diff = ChronoUnit.DAYS.between(today, parsed)
+    val diff = ChronoUnit.DAYS.between(today, targetDate)
     return when {
         diff == 0L -> "Today"
         diff == 1L -> "Tomorrow"
         diff == -1L -> "Yesterday"
         diff < -1L -> "${-diff}d ago"
-        else -> parsed.format(DateTimeFormatter.ofPattern("MMM d"))
+        else -> targetDate.format(DateTimeFormatter.ofPattern("MMM d"))
     }
 }

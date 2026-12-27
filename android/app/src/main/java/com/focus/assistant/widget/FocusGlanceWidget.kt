@@ -3,9 +3,14 @@ package com.focus.assistant.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -15,6 +20,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
@@ -22,8 +28,9 @@ import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
+import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
+import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -35,45 +42,76 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.focus.assistant.FocusApplication
 import com.focus.assistant.R
+import com.focus.assistant.data.model.DashboardResponseDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
-import com.focus.assistant.data.repo.DashboardSnapshot
+import com.focus.assistant.data.model.WidgetView
 import com.focus.assistant.ui.MainActivity
 import com.focus.assistant.ui.QuickCaptureActivity
+import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
+private val STATE_REV_KEY = longPreferencesKey("state_rev")
+private val STATE_STYLE_KEY = stringPreferencesKey("state_style")
+private val STATE_VIEW_KEY = stringPreferencesKey("state_view")
+
 /**
  * Niagara-Launcher-first Jetpack Glance widget:
- * - Zero heavy outer padding (fits cleanly in Niagara's center column)
- * - Transparent wallpaper-blend default (switchable in Settings)
- * - SizeMode.Exact adapts gracefully from compact peek (1-2 rows) to tall agenda
- * - Direct one-tap Complete, Refresh, Open-in-source, and floating '+' Quick Capture
+ * - Reactive DataStore + Room flows + Glance state revision so theme/view changes
+ *   always take effect immediately (no stale cached RemoteViews).
+ * - Single switchable widget with view pills (Today / Soon / Projects / Inbox).
+ * - Shows task due times even in compact height.
  */
 class FocusGlanceWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
+    override val stateDefinition = PreferencesGlanceStateDefinition
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.applicationContext as FocusApplication
-        val settings = app.preferences.current()
-        val snapshot = app.repository.getCachedSnapshot()
+        val initialSettings = app.preferences.current()
+        val initialCache = app.database.dashboardCacheDao().get()
+        val initialPending = app.database.pendingActionDao().count()
 
         provideContent {
+            // Observe live flows inside provideContent so theme/view/task updates ALWAYS recompose.
+            val settings by app.preferences.settingsFlow.collectAsState(initial = initialSettings)
+            val cacheRow by app.database.dashboardCacheDao().observe().collectAsState(initial = initialCache)
+            val pendingCount by app.database.pendingActionDao().observeCount().collectAsState(initial = initialPending)
+            val glancePrefs = currentState<Preferences>()
+
+            val effectiveStyle = glancePrefs[STATE_STYLE_KEY]
+                ?.let { WidgetStyle.fromKey(it) }
+                ?: settings.widgetStyle
+            val effectiveView = glancePrefs[STATE_VIEW_KEY]
+                ?.let { WidgetView.fromKey(it) }
+                ?: settings.widgetView
+
+            val dashboard = cacheRow?.payloadJson?.let { raw ->
+                runCatching { json.decodeFromString<DashboardResponseDto>(raw) }.getOrNull()
+            }
+
             GlanceTheme {
                 WidgetContent(
                     context = context,
-                    snapshot = snapshot,
-                    style = settings.widgetStyle,
+                    dashboard = dashboard,
+                    cachedAtIso = cacheRow?.cachedAtIso,
+                    pendingCount = pendingCount,
+                    style = effectiveStyle,
+                    activeView = effectiveView,
                     isConfigured = settings.isConfigured,
                 )
             }
@@ -82,7 +120,24 @@ class FocusGlanceWidget : GlanceAppWidget() {
 
     companion object {
         suspend fun updateAllWidgets(context: Context) {
-            FocusGlanceWidget().updateAll(context)
+            val app = context.applicationContext as? FocusApplication
+            val currentSettings = app?.preferences?.current()
+            val manager = GlanceAppWidgetManager(context)
+            val ids = manager.getGlanceIds(FocusGlanceWidget::class.java)
+            val now = System.currentTimeMillis()
+            val widget = FocusGlanceWidget()
+            for (glanceId in ids) {
+                updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+                    prefs.toMutablePreferences().apply {
+                        this[STATE_REV_KEY] = now
+                        if (currentSettings != null) {
+                            this[STATE_STYLE_KEY] = currentSettings.widgetStyle.key
+                            this[STATE_VIEW_KEY] = currentSettings.widgetView.key
+                        }
+                    }
+                }
+                widget.update(context, glanceId)
+            }
         }
     }
 }
@@ -90,6 +145,8 @@ class FocusGlanceWidget : GlanceAppWidget() {
 private data class WidgetPalette(
     val bg: ColorProvider,
     val rowBg: ColorProvider,
+    val pillBg: ColorProvider,
+    val pillActiveBg: ColorProvider,
     val primaryText: ColorProvider,
     val mutedText: ColorProvider,
     val overdueText: ColorProvider,
@@ -100,15 +157,19 @@ private data class WidgetPalette(
 private fun paletteFor(style: WidgetStyle): WidgetPalette = when (style) {
     WidgetStyle.TRANSPARENT -> WidgetPalette(
         bg = ColorProvider(Color(0x00000000)),
-        rowBg = ColorProvider(Color(0x280F1117)),
+        rowBg = ColorProvider(Color(0x2E0F1117)),
+        pillBg = ColorProvider(Color(0x240F1117)),
+        pillActiveBg = ColorProvider(Color(0xCC6366F1)),
         primaryText = ColorProvider(Color(0xFFF8FAFC)),
         mutedText = ColorProvider(Color(0xCCE2E8F0)),
         overdueText = ColorProvider(Color(0xFFFCA5A5)),
         accentBg = ColorProvider(Color(0xCC6366F1)),
     )
     WidgetStyle.FROSTED_DARK -> WidgetPalette(
-        bg = ColorProvider(Color(0x8A0F1117)),
-        rowBg = ColorProvider(Color(0x3DFFFFFF)),
+        bg = ColorProvider(Color(0x940F1117)),
+        rowBg = ColorProvider(Color(0x2EFFFFFF)),
+        pillBg = ColorProvider(Color(0x26FFFFFF)),
+        pillActiveBg = ColorProvider(Color(0xEE6366F1)),
         primaryText = ColorProvider(Color(0xFFF8FAFC)),
         mutedText = ColorProvider(Color(0xBFE2E8F0)),
         overdueText = ColorProvider(Color(0xFFFCA5A5)),
@@ -117,6 +178,8 @@ private fun paletteFor(style: WidgetStyle): WidgetPalette = when (style) {
     WidgetStyle.SOLID_DARK -> WidgetPalette(
         bg = ColorProvider(Color(0xFF0F1117)),
         rowBg = ColorProvider(Color(0xFF171A23)),
+        pillBg = ColorProvider(Color(0xFF1F2431)),
+        pillActiveBg = ColorProvider(Color(0xFF6366F1)),
         primaryText = ColorProvider(Color(0xFFEEF1F6)),
         mutedText = ColorProvider(Color(0xFF94A3B8)),
         overdueText = ColorProvider(Color(0xFFFCA5A5)),
@@ -125,6 +188,8 @@ private fun paletteFor(style: WidgetStyle): WidgetPalette = when (style) {
     WidgetStyle.MATERIAL_YOU -> WidgetPalette(
         bg = GlanceTheme.colors.widgetBackground,
         rowBg = GlanceTheme.colors.surfaceVariant,
+        pillBg = GlanceTheme.colors.secondaryContainer,
+        pillActiveBg = GlanceTheme.colors.primary,
         primaryText = GlanceTheme.colors.onSurface,
         mutedText = GlanceTheme.colors.onSurfaceVariant,
         overdueText = GlanceTheme.colors.error,
@@ -135,15 +200,17 @@ private fun paletteFor(style: WidgetStyle): WidgetPalette = when (style) {
 @Composable
 private fun WidgetContent(
     context: Context,
-    snapshot: DashboardSnapshot,
+    dashboard: DashboardResponseDto?,
+    cachedAtIso: String?,
+    pendingCount: Int,
     style: WidgetStyle,
+    activeView: WidgetView,
     isConfigured: Boolean,
 ) {
     val size = LocalSize.current
     val isUltraCompact = size.height < 130.dp
     val palette = paletteFor(style)
 
-    // Keep outer root padding minimal so Niagara Launcher doesn't double-pad the widget.
     val rootModifier = GlanceModifier
         .fillMaxSize()
         .background(palette.bg)
@@ -156,10 +223,18 @@ private fun WidgetContent(
     Column(modifier = rootModifier) {
         WidgetHeader(
             context = context,
-            snapshot = snapshot,
+            dashboard = dashboard,
+            cachedAtIso = cachedAtIso,
+            pendingCount = pendingCount,
+            activeView = activeView,
             palette = palette,
             isUltraCompact = isUltraCompact,
         )
+
+        if (!isUltraCompact) {
+            Spacer(modifier = GlanceModifier.height(5.dp))
+            WidgetViewTabs(activeView = activeView, palette = palette)
+        }
 
         Spacer(modifier = GlanceModifier.height(if (isUltraCompact) 4.dp else 6.dp))
 
@@ -184,25 +259,39 @@ private fun WidgetContent(
             return@Column
         }
 
-        val data = snapshot.data
-        if (data == null) {
+        if (dashboard == null) {
             Text(
-                text = snapshot.lastError ?: "Tap refresh to sync tasks",
+                text = "Tap refresh to sync tasks",
                 style = TextStyle(color = palette.mutedText, fontSize = 12.sp),
                 modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
             return@Column
         }
 
-        val combined = buildList {
-            data.overdue.forEach { add(WidgetRowItem(it, isOverdue = true)) }
-            data.today.forEach { add(WidgetRowItem(it, isOverdue = false)) }
-            if (size.height >= 240.dp) {
-                data.upcoming.take(4).forEach { add(WidgetRowItem(it, isOverdue = false)) }
+        val itemsList: List<WidgetEntry> = when (activeView) {
+            WidgetView.TODAY -> buildList {
+                dashboard.overdue.forEach { add(WidgetEntry.TaskItem(it, isOverdue = true)) }
+                dashboard.today.forEach { add(WidgetEntry.TaskItem(it, isOverdue = false)) }
             }
+            WidgetView.UPCOMING -> dashboard.upcoming.map { WidgetEntry.TaskItem(it, isOverdue = false) }
+            WidgetView.PROJECTS -> buildList {
+                dashboard.activeProjects.forEach { summary ->
+                    add(WidgetEntry.ProjectHeader(summary.project.name, summary.project.openTaskCount))
+                    summary.tasks.take(3).forEach { add(WidgetEntry.TaskItem(it, isOverdue = false)) }
+                }
+            }
+            WidgetView.INBOX -> dashboard.unscheduled
+                .filter { it.source == "todoist" }
+                .map { WidgetEntry.TaskItem(it, isOverdue = false) }
         }
 
-        if (combined.isEmpty()) {
+        if (itemsList.isEmpty()) {
+            val emptyText = when (activeView) {
+                WidgetView.TODAY -> "All clear today — tap + to capture"
+                WidgetView.UPCOMING -> "Nothing upcoming"
+                WidgetView.PROJECTS -> "No active ClickUp projects"
+                WidgetView.INBOX -> "Inbox is empty"
+            }
             Box(
                 modifier = GlanceModifier
                     .fillMaxWidth()
@@ -212,21 +301,53 @@ private fun WidgetContent(
                     .clickable(actionStartActivity(Intent(context, QuickCaptureActivity::class.java))),
             ) {
                 Text(
-                    text = "All clear today — tap + to capture",
+                    text = emptyText,
                     style = TextStyle(color = palette.mutedText, fontSize = 12.sp),
                 )
             }
             return@Column
         }
 
-        // Scrollable LazyColumn works seamlessly on Android 12+ and fits Niagara's clean column.
         LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
             items(
-                items = if (isUltraCompact) combined.take(2) else combined,
-                itemId = { it.task.id.hashCode().toLong() },
-            ) { item ->
+                items = if (isUltraCompact) itemsList.take(2) else itemsList,
+                itemId = { it.stableId },
+            ) { entry ->
                 Column(modifier = GlanceModifier.fillMaxWidth()) {
-                    WidgetTaskRow(item = item, palette = palette, compact = isUltraCompact)
+                    when (entry) {
+                        is WidgetEntry.ProjectHeader -> {
+                            Row(
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Image(
+                                    provider = ImageProvider(R.drawable.ic_dot_clickup),
+                                    contentDescription = "ClickUp",
+                                    modifier = GlanceModifier.size(7.dp),
+                                )
+                                Spacer(modifier = GlanceModifier.width(5.dp))
+                                Text(
+                                    text = "${entry.name} (${entry.count})",
+                                    style = TextStyle(
+                                        color = palette.mutedText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        is WidgetEntry.TaskItem -> {
+                            WidgetTaskRow(
+                                task = entry.task,
+                                isOverdue = entry.isOverdue,
+                                palette = palette,
+                                compact = isUltraCompact,
+                            )
+                        }
+                    }
                     Spacer(modifier = GlanceModifier.height(4.dp))
                 }
             }
@@ -234,21 +355,78 @@ private fun WidgetContent(
     }
 }
 
-private data class WidgetRowItem(val task: TaskDto, val isOverdue: Boolean)
+private sealed class WidgetEntry(val stableId: Long) {
+    data class TaskItem(val task: TaskDto, val isOverdue: Boolean) :
+        WidgetEntry(task.id.hashCode().toLong())
+
+    data class ProjectHeader(val name: String, val count: Int) :
+        WidgetEntry(("proj:$name").hashCode().toLong())
+}
+
+@Composable
+private fun WidgetViewTabs(activeView: WidgetView, palette: WidgetPalette) {
+    Row(
+        modifier = GlanceModifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WidgetView.entries.forEach { view ->
+            val selected = view == activeView
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .background(if (selected) palette.pillActiveBg else palette.pillBg)
+                    .cornerRadius(999.dp)
+                    .padding(vertical = 4.dp)
+                    .clickable(
+                        actionRunCallback<SetWidgetViewAction>(
+                            actionParametersOf(WidgetParamKeys.ViewKey to view.key)
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = view.shortLabel,
+                    style = TextStyle(
+                        color = if (selected) ColorProvider(Color.White) else palette.mutedText,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+            }
+            if (view != WidgetView.entries.last()) {
+                Spacer(modifier = GlanceModifier.width(4.dp))
+            }
+        }
+    }
+}
 
 @Composable
 private fun WidgetHeader(
     context: Context,
-    snapshot: DashboardSnapshot,
+    dashboard: DashboardResponseDto?,
+    cachedAtIso: String?,
+    pendingCount: Int,
+    activeView: WidgetView,
     palette: WidgetPalette,
     isUltraCompact: Boolean,
 ) {
-    val overdueCount = snapshot.data?.overdue?.size ?: 0
-    val todayCount = snapshot.data?.today?.size ?: 0
-    val summary = when {
-        overdueCount > 0 -> "$overdueCount overdue · $todayCount today"
-        snapshot.data != null -> "$todayCount today"
-        else -> "Focus"
+    val overdueCount = dashboard?.overdue?.size ?: 0
+    val todayCount = dashboard?.today?.size ?: 0
+    val syncedClock = formatSyncClock(cachedAtIso)
+
+    val subtitle = when {
+        dashboard == null -> "Focus"
+        activeView == WidgetView.TODAY -> buildString {
+            if (overdueCount > 0) append("$overdueCount overdue · ")
+            append("$todayCount today")
+            if (syncedClock != null) append(" · $syncedClock")
+            if (pendingCount > 0) append(" · $pendingCount queued")
+        }
+        else -> buildString {
+            if (syncedClock != null) append("Synced $syncedClock")
+            if (pendingCount > 0) append(" · $pendingCount queued")
+        }.ifBlank { "Focus" }
     }
 
     Row(
@@ -263,7 +441,7 @@ private fun WidgetHeader(
                 .clickable(actionStartActivity(Intent(context, MainActivity::class.java))),
         ) {
             Text(
-                text = if (isUltraCompact) summary else "Today",
+                text = activeView.title,
                 style = TextStyle(
                     color = palette.primaryText,
                     fontSize = if (isUltraCompact) 13.sp else 15.sp,
@@ -271,20 +449,22 @@ private fun WidgetHeader(
                 ),
                 maxLines = 1,
             )
-            if (!isUltraCompact && snapshot.data != null) {
-                val pendingSuffix = if (snapshot.pendingCount > 0) " · ${snapshot.pendingCount} queued" else ""
+            if (!isUltraCompact && dashboard != null) {
                 Text(
-                    text = summary + pendingSuffix,
+                    text = subtitle,
                     style = TextStyle(
-                        color = if (overdueCount > 0) palette.overdueText else palette.mutedText,
-                        fontSize = 11.sp,
+                        color = if (activeView == WidgetView.TODAY && overdueCount > 0) {
+                            palette.overdueText
+                        } else {
+                            palette.mutedText
+                        },
+                        fontSize = 10.5.sp,
                     ),
                     maxLines = 1,
                 )
             }
         }
 
-        // Refresh button
         Box(
             modifier = GlanceModifier
                 .size(30.dp)
@@ -301,7 +481,6 @@ private fun WidgetHeader(
 
         Spacer(modifier = GlanceModifier.width(4.dp))
 
-        // Floating Quick Capture '+' button (opens compact overlay right over Niagara!)
         Box(
             modifier = GlanceModifier
                 .size(30.dp)
@@ -321,11 +500,11 @@ private fun WidgetHeader(
 
 @Composable
 private fun WidgetTaskRow(
-    item: WidgetRowItem,
+    task: TaskDto,
+    isOverdue: Boolean,
     palette: WidgetPalette,
     compact: Boolean,
 ) {
-    val task = item.task
     val checkRes = when (task.priority) {
         "urgent" -> R.drawable.ic_widget_check_urgent
         "high" -> R.drawable.ic_widget_check_high
@@ -333,6 +512,7 @@ private fun WidgetTaskRow(
     }
     val dotRes = if (task.source == "clickup") R.drawable.ic_dot_clickup else R.drawable.ic_dot_todoist
     val dueText = formatWidgetDue(task)
+    val shortTime = formatShortTimeOnly(task)
 
     Row(
         modifier = GlanceModifier
@@ -342,7 +522,6 @@ private fun WidgetTaskRow(
             .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // One-tap Complete circle
         Box(
             modifier = GlanceModifier
                 .size(28.dp)
@@ -365,7 +544,6 @@ private fun WidgetTaskRow(
 
         Spacer(modifier = GlanceModifier.width(4.dp))
 
-        // Task body — tapping opens original Todoist/ClickUp task URL directly
         Column(
             modifier = GlanceModifier
                 .defaultWeight()
@@ -377,15 +555,34 @@ private fun WidgetTaskRow(
                     )
                 ),
         ) {
-            Text(
-                text = task.title,
-                style = TextStyle(
-                    color = palette.primaryText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                maxLines = 1,
-            )
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = task.title,
+                    style = TextStyle(
+                        color = palette.primaryText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                    modifier = GlanceModifier.defaultWeight(),
+                )
+                // Always show scheduled time badge even in compact mode.
+                if (shortTime != null && compact) {
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Text(
+                        text = shortTime,
+                        style = TextStyle(
+                            color = if (isOverdue) palette.overdueText else palette.mutedText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
             if (!compact && (dueText != null || task.projectName != null)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Image(
@@ -401,7 +598,7 @@ private fun WidgetTaskRow(
                     Text(
                         text = meta,
                         style = TextStyle(
-                            color = if (item.isOverdue) palette.overdueText else palette.mutedText,
+                            color = if (isOverdue) palette.overdueText else palette.mutedText,
                             fontSize = 10.5.sp,
                         ),
                         maxLines = 1,
@@ -410,6 +607,20 @@ private fun WidgetTaskRow(
             }
         }
     }
+}
+
+private fun formatSyncClock(iso: String?): String? {
+    if (iso.isNullOrBlank()) return null
+    val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return null
+    return instant.atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("h:mm a"))
+}
+
+private fun formatShortTimeOnly(task: TaskDto): String? {
+    if (!task.hasDueTime || task.dueDatetime.isNullOrBlank()) return null
+    val instant = runCatching { Instant.parse(task.dueDatetime) }.getOrNull() ?: return null
+    return instant.atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("h:mm a"))
 }
 
 private fun formatWidgetDue(task: TaskDto): String? {

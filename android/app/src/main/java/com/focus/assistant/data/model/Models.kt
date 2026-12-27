@@ -119,3 +119,16 @@ enum class WidgetStyle(val key: String, val label: String) {
             entries.firstOrNull { it.key == key } ?: TRANSPARENT
     }
 }
+
+/** Switchable widget & app dashboard views (extensible for Phase 5 LLM view). */
+enum class WidgetView(val key: String, val shortLabel: String, val title: String) {
+    TODAY("today", "Today", "Today"),
+    UPCOMING("upcoming", "Soon", "Upcoming"),
+    PROJECTS("projects", "Projects", "ClickUp Projects"),
+    INBOX("inbox", "Inbox", "Inbox");
+
+    companion object {
+        fun fromKey(key: String?): WidgetView =
+            entries.firstOrNull { it.key == key } ?: TODAY
+    }
+}

@@ -7,6 +7,8 @@ import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 import com.focus.assistant.FocusApplication
+import com.focus.assistant.data.model.WidgetView
+import com.focus.assistant.data.repo.ActionOutcome
 import com.focus.assistant.ui.MainActivity
 import com.focus.assistant.work.SyncWorker
 
@@ -14,6 +16,20 @@ object WidgetParamKeys {
     val TaskId = ActionParameters.Key<String>("task_id")
     val TaskVersion = ActionParameters.Key<Int>("task_version")
     val TaskUrl = ActionParameters.Key<String>("task_url")
+    val ViewKey = ActionParameters.Key<String>("view_key")
+}
+
+class SetWidgetViewAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val rawView = parameters[WidgetParamKeys.ViewKey] ?: return
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.preferences.update(widgetView = WidgetView.fromKey(rawView))
+        FocusGlanceWidget.updateAllWidgets(context)
+    }
 }
 
 class CompleteTaskAction : ActionCallback {
@@ -26,7 +42,7 @@ class CompleteTaskAction : ActionCallback {
         val version = parameters[WidgetParamKeys.TaskVersion]
         val app = context.applicationContext as? FocusApplication ?: return
         val outcome = app.repository.completeTask(taskId, version)
-        if (outcome is com.focus.assistant.data.repo.ActionOutcome.QueuedOffline) {
+        if (outcome is ActionOutcome.QueuedOffline) {
             SyncWorker.enqueueImmediate(context)
         }
     }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.focus.assistant.data.model.WidgetStyle
+import com.focus.assistant.data.model.WidgetView
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -18,6 +19,7 @@ data class FocusSettings(
     val bearerToken: String = "",
     val defaultCaptureSource: String = "todoist",
     val widgetStyle: WidgetStyle = WidgetStyle.TRANSPARENT,
+    val widgetView: WidgetView = WidgetView.TODAY,
     val widgetShowCompletedHint: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val upcomingDays: Int = 7,
@@ -32,6 +34,7 @@ class FocusPreferences(private val context: Context) {
         val BEARER_TOKEN = stringPreferencesKey("bearer_token")
         val DEFAULT_SOURCE = stringPreferencesKey("default_capture_source")
         val WIDGET_STYLE = stringPreferencesKey("widget_style")
+        val WIDGET_VIEW = stringPreferencesKey("widget_view")
         val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         val UPCOMING_DAYS = intPreferencesKey("upcoming_days")
     }
@@ -42,6 +45,7 @@ class FocusPreferences(private val context: Context) {
             bearerToken = prefs[Keys.BEARER_TOKEN] ?: "",
             defaultCaptureSource = prefs[Keys.DEFAULT_SOURCE] ?: "todoist",
             widgetStyle = WidgetStyle.fromKey(prefs[Keys.WIDGET_STYLE]),
+            widgetView = WidgetView.fromKey(prefs[Keys.WIDGET_VIEW]),
             notificationsEnabled = prefs[Keys.NOTIFICATIONS] ?: true,
             upcomingDays = prefs[Keys.UPCOMING_DAYS] ?: 7,
         )
@@ -54,6 +58,7 @@ class FocusPreferences(private val context: Context) {
         bearerToken: String? = null,
         defaultCaptureSource: String? = null,
         widgetStyle: WidgetStyle? = null,
+        widgetView: WidgetView? = null,
         notificationsEnabled: Boolean? = null,
         upcomingDays: Int? = null,
     ) {
@@ -62,6 +67,7 @@ class FocusPreferences(private val context: Context) {
             if (bearerToken != null) prefs[Keys.BEARER_TOKEN] = bearerToken.trim()
             if (defaultCaptureSource != null) prefs[Keys.DEFAULT_SOURCE] = defaultCaptureSource
             if (widgetStyle != null) prefs[Keys.WIDGET_STYLE] = widgetStyle.key
+            if (widgetView != null) prefs[Keys.WIDGET_VIEW] = widgetView.key
             if (notificationsEnabled != null) prefs[Keys.NOTIFICATIONS] = notificationsEnabled
             if (upcomingDays != null) prefs[Keys.UPCOMING_DAYS] = upcomingDays.coerceIn(1, 90)
         }

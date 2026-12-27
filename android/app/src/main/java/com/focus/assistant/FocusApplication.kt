@@ -10,14 +10,16 @@ import com.focus.assistant.work.SyncWorker
 class FocusApplication : Application() {
     lateinit var preferences: FocusPreferences
         private set
+    lateinit var database: FocusDatabase
+        private set
     lateinit var repository: FocusRepository
         private set
 
     override fun onCreate() {
         super.onCreate()
         preferences = FocusPreferences(this)
-        val db = FocusDatabase.getInstance(this)
-        repository = FocusRepository(this, preferences, db)
+        database = FocusDatabase.getInstance(this)
+        repository = FocusRepository(this, preferences, database)
 
         NotificationHelper.ensureChannel(this)
         SyncWorker.schedulePeriodic(this)

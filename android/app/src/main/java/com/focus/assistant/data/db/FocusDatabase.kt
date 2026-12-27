@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "dashboard_cache")
 data class DashboardCacheEntity(
@@ -36,6 +37,9 @@ interface DashboardCacheDao {
     @Query("SELECT * FROM dashboard_cache WHERE id = 1")
     suspend fun get(): DashboardCacheEntity?
 
+    @Query("SELECT * FROM dashboard_cache WHERE id = 1")
+    fun observe(): Flow<DashboardCacheEntity?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entry: DashboardCacheEntity)
 }
@@ -47,6 +51,9 @@ interface PendingActionDao {
 
     @Query("SELECT COUNT(*) FROM pending_actions")
     suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM pending_actions")
+    fun observeCount(): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(action: PendingActionEntity): Long
