@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Focus</string>
+    <string name="widget_label">Focus Tasks</string>
+    <string name="widget_description">Minimal, transparent Todoist &amp; ClickUp dashboard designed for Niagara Launcher.</string>
+</resources>

@@ -1,0 +1,62 @@
+# Personal Productivity Assistant — Roadmap
+
+## Current Status
+
+- **Active milestone:** Phase 4 (Android application & Niagara-first home-screen widget) — scaffolded & implemented in `android/`.
+- **Next milestone:** Compile & test Android APK on device (via GitHub Actions CI or local JDK 17 + Android cmdline-tools), then Phase 5 (Optional local LLM).
+
+## Phases
+
+### Phase 1 — Functional foundation (Completed)
+- Monorepo layout prepared (`backend/`, `desktop/`, `android/`, `docs/`).
+- Platform-independent FastAPI backend with SQLAlchemy 2.0 (SQLite WAL by default, PostgreSQL-compatible schema).
+- Normalized task, project, sync state, preferences, device token, and idempotency key models.
+- Per-device bearer token authentication (SHA-256 hashed tokens, admin bootstrap key for issuing/revoking tokens).
+- Versioned REST API (`/api/v1/...`) with OpenAPI 3.1 schema and documented contract in [docs/API.md](docs/API.md).
+- Deterministic dashboard bucketing (`overdue`, `today`, `upcoming`, `active_projects`) using IANA timezones.
+
+### Phase 2 — External integrations (Completed)
+- Modular `TaskProvider` interface and registry (`backend/app/integrations/`).
+- Official **Todoist API v1** adapter (`https://api.todoist.com/api/v1`) with pagination, priority normalization (inverted 4→1 scale), create, update, close/reopen.
+- Official **ClickUp API v2** adapter (`https://api.clickup.com/api/v2`) with workspace/space/folder/list discovery, status-type awareness for completion/reopening, pagination, priority normalization (1→4 scale), create, update.
+- Resilient HTTP helper (`httpx`) with bounded retries, `429 Retry-After` handling, explicit error mapping, and token-safe logging.
+- Sync engine with upsert deduplication by `(source, external_id)`, removal detection for completed/deleted remote tasks, cooldown throttling, per-source error isolation, optional background periodic sync, and webhook-hint endpoint.
+- Authoritative write-through task operations (external API updated first) with optimistic concurrency (`expected_version`) and creation idempotency (`client_request_id`).
+- Automated unit and integration test suite covering auth, both adapters, sync engine, conflict handling, idempotency, dashboard bucketing, and preferences.
+- Verified live against Todoist API v1.
+
+### Phase 3 — Windows desktop application (Completed)
+- Tauri v2 + React + TypeScript floating always-on-top widget under `desktop/`.
+- Frameless, movable, resizable window with custom titlebar controls (pin/always-on-top, sync, compact↔expanded toggle, settings, hide to tray).
+- System tray integration (show/hide widget, switch compact/expanded view, refresh tasks, quit; window close hides to tray).
+- Unified dashboard (`Overdue`, `Today`, `Upcoming`, `Active Projects`), Quick Capture (Todoist default / ClickUp selector, due date & priority, idempotent `client_request_id`), task details/edit drawer, open original URL via `tauri-plugin-opener`.
+- Configurable appearance (Dark/Light/System theme, compact/comfortable density, surface opacity slider, auto-refresh interval).
+- Local dashboard snapshot caching (`localStorage`) with offline banner and explicit `409 Conflict` resolution prompt.
+
+### Phase 4 — Android application (Implemented; APK build pending JDK/Android SDK)
+- Native Kotlin + Jetpack Compose + **Jetpack Glance** home-screen widget under `android/`.
+- **Niagara-Launcher-first widget** (`FocusGlanceWidget.kt`):
+  - `SizeMode.Exact` responsive layout adapting from compact peek (1–2 rows) to full scrollable agenda.
+  - Minimal root padding to avoid double-padding in Niagara's center column.
+  - Configurable widget styles: **Transparent (Niagara Blend)** (default), **Frosted Dark**, **Solid Dark**, **System Theme (Material You)**.
+  - One-tap task completion, refresh, tap-to-open original Todoist/ClickUp URL, and floating `+` **Quick Capture overlay** (`QuickCaptureActivity`, also registered as Android Share `ACTION_SEND` target).
+- Room local cache + `pending_actions` offline queue with `client_request_id` idempotency and `expected_version` conflict handling.
+- WorkManager 15-minute background sync + deduplicated overdue/priority notifications.
+- GitHub Actions workflow (`.github/workflows/android-apk.yml`) included to build `app-debug.apk` without requiring Android Studio locally.
+
+### Phase 5 — Optional local LLM integration (Not started)
+- Replaceable local inference adapter (Ollama / llama.cpp).
+- Read-only recommendations, prioritization assistance, workload summaries, and natural-language task creation *proposals* requiring explicit user confirmation.
+
+### Phase 6 — Future expansion (Not started)
+- Additional integrations, calendar sync, richer project knowledge, workload analysis.
+
+## Known Limitations
+- Live end-to-end verification against Todoist and ClickUp requires user-supplied personal API tokens in `.env` (automated tests verify adapters with mocked HTTP transports matching official API contracts).
+- Database migrations currently use SQLAlchemy `create_all` at startup; adopt Alembic before migrating to PostgreSQL or making breaking schema changes.
+- Webhook endpoints act as secret-verified refresh triggers rather than parsing vendor-specific delta payloads, keeping synchronization deterministic and immune to webhook schema drift.
+- Device auth currently issues bearer tokens via `FOCUS_ADMIN_TOKEN`; TLS termination (e.g., reverse proxy or Tailscale) is expected when exposing the backend outside localhost.
+- Recurring task rescheduling semantics rely on each platform's own API behavior on completion.
+
+## Architectural Decisions
+See [DECISIONS.md](DECISIONS.md) for detailed rationale.

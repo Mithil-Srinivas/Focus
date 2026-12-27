@@ -1,0 +1,64 @@
+package com.focus.assistant.widget
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.glance.GlanceId
+import androidx.glance.action.ActionParameters
+import androidx.glance.appwidget.action.ActionCallback
+import com.focus.assistant.FocusApplication
+import com.focus.assistant.ui.MainActivity
+import com.focus.assistant.work.SyncWorker
+
+object WidgetParamKeys {
+    val TaskId = ActionParameters.Key<String>("task_id")
+    val TaskVersion = ActionParameters.Key<Int>("task_version")
+    val TaskUrl = ActionParameters.Key<String>("task_url")
+}
+
+class CompleteTaskAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val taskId = parameters[WidgetParamKeys.TaskId] ?: return
+        val version = parameters[WidgetParamKeys.TaskVersion]
+        val app = context.applicationContext as? FocusApplication ?: return
+        val outcome = app.repository.completeTask(taskId, version)
+        if (outcome is com.focus.assistant.data.repo.ActionOutcome.QueuedOffline) {
+            SyncWorker.enqueueImmediate(context)
+        }
+    }
+}
+
+class RefreshWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.repository.refreshDashboard(triggerUpstreamSync = true)
+    }
+}
+
+class OpenTaskAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val url = parameters[WidgetParamKeys.TaskUrl]
+        val intent = if (!url.isNullOrBlank()) {
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(intent) }
+    }
+}
