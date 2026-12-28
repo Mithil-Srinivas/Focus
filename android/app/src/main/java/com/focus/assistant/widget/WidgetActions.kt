@@ -17,6 +17,32 @@ object WidgetParamKeys {
     val TaskVersion = ActionParameters.Key<Int>("task_version")
     val TaskUrl = ActionParameters.Key<String>("task_url")
     val ViewKey = ActionParameters.Key<String>("view_key")
+    val RecId = ActionParameters.Key<String>("rec_id")
+    val RecDecision = ActionParameters.Key<String>("rec_decision")
+}
+
+class RecommendationFeedbackAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val recId = parameters[WidgetParamKeys.RecId] ?: return
+        val decision = parameters[WidgetParamKeys.RecDecision] ?: return
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.repository.submitRecommendationFeedback(recId, decision)
+    }
+}
+
+class RefreshPlanWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.repository.refreshPlan(force = true)
+    }
 }
 
 class SetWidgetViewAction : ActionCallback {

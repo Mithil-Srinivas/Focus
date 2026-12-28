@@ -129,6 +129,10 @@ async def complete_task(
         completed=True,
         expected_version=expected_version,
     )
+    # Non-blocking: refresh cached planning suggestions if cooldown allows.
+    planning_service = getattr(request.app.state, "planning_service", None)
+    if planning_service is not None:
+        planning_service.schedule_refresh(force=False)
     return TaskResponse.model_validate(record)
 
 

@@ -7,6 +7,7 @@ import com.focus.assistant.data.db.DashboardCacheEntity
 import com.focus.assistant.data.db.FocusDatabase
 import com.focus.assistant.data.db.PendingActionEntity
 import com.focus.assistant.data.model.CreateTaskRequestDto
+import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.DashboardResponseDto
 import com.focus.assistant.data.prefs.FocusPreferences
 import com.focus.assistant.data.prefs.FocusSettings
@@ -72,6 +73,11 @@ class FocusRepository(
                     cachedAtIso = nowIso,
                 )
             )
+            // Also refresh cached planning view non-fatally.
+            runCatching {
+                val plan = api.getDailyPlan(settings.apiBaseUrl, settings.bearerToken)
+                preferences.update(cachedPlanJson = json.encodeToString(plan))
+            }
             FocusGlanceWidget.updateAllWidgets(context)
             DashboardSnapshot(
                 data = fresh,
@@ -195,6 +201,40 @@ class FocusRepository(
                     db.pendingActionDao().markError(action.id, e.message)
                 }
             }
+        }
+    }
+
+    suspend fun getCachedPlan(): DailyPlanResponseDto? {
+        val raw = preferences.current().cachedPlanJson ?: return null
+        return runCatching { json.decodeFromString<DailyPlanResponseDto>(raw) }.getOrNull()
+    }
+
+    suspend fun refreshPlan(force: Boolean = true): DailyPlanResponseDto? {
+        val settings = preferences.current()
+        if (!settings.isConfigured) return null
+        return runCatching {
+            val fresh = api.refreshDailyPlan(settings.apiBaseUrl, settings.bearerToken, force = force)
+            preferences.update(cachedPlanJson = json.encodeToString(fresh))
+            FocusGlanceWidget.updateAllWidgets(context)
+            fresh
+        }.getOrNull()
+    }
+
+    suspend fun submitRecommendationFeedback(recId: String, decision: String): ActionOutcome {
+        val settings = preferences.current()
+        if (!settings.isConfigured) {
+            return ActionOutcome.Error("Configure server URL & token first.")
+        }
+        return try {
+            api.submitRecommendationFeedback(settings.apiBaseUrl, settings.bearerToken, recId, decision)
+            runCatching {
+                val plan = api.getDailyPlan(settings.apiBaseUrl, settings.bearerToken)
+                preferences.update(cachedPlanJson = json.encodeToString(plan))
+            }
+            FocusGlanceWidget.updateAllWidgets(context)
+            ActionOutcome.Success(if (decision == "yes") "Added to today's focus" else "Dismissed")
+        } catch (e: FocusApiException) {
+            ActionOutcome.Error(e.message)
         }
     }
 

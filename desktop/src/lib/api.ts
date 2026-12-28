@@ -1,8 +1,10 @@
 import type {
   ApiErrorEnvelope,
   CreateTaskPayload,
+  DailyPlanResponse,
   DashboardResponse,
   Project,
+  Recommendation,
   SyncState,
   Task,
   TaskSource,
@@ -159,6 +161,32 @@ export class FocusApiClient {
     const qs = source ? `?source=${encodeURIComponent(source)}` : "";
     const res = await this.request<{ projects: Project[] }>(`/api/v1/projects${qs}`);
     return res.projects;
+  }
+
+  async getDailyPlan(): Promise<DailyPlanResponse> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<DailyPlanResponse>(`/api/v1/planning/plan?${params.toString()}`);
+  }
+
+  async refreshDailyPlan(force = true): Promise<DailyPlanResponse> {
+    const params = new URLSearchParams({ tz: clientTimezone(), sync_wait: "false" });
+    return this.request<DailyPlanResponse>(`/api/v1/planning/refresh?${params.toString()}`, {
+      method: "POST",
+      body: JSON.stringify({ force }),
+    });
+  }
+
+  async submitRecommendationFeedback(
+    recId: string,
+    decision: "yes" | "no"
+  ): Promise<Recommendation> {
+    return this.request<Recommendation>(
+      `/api/v1/planning/recommendations/${encodeURIComponent(recId)}/feedback`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      }
+    );
   }
 }
 

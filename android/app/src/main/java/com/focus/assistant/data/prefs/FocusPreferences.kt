@@ -23,6 +23,7 @@ data class FocusSettings(
     val widgetShowCompletedHint: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val upcomingDays: Int = 7,
+    val cachedPlanJson: String? = null,
 ) {
     val isConfigured: Boolean
         get() = apiBaseUrl.isNotBlank() && bearerToken.isNotBlank()
@@ -37,6 +38,7 @@ class FocusPreferences(private val context: Context) {
         val WIDGET_VIEW = stringPreferencesKey("widget_view")
         val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         val UPCOMING_DAYS = intPreferencesKey("upcoming_days")
+        val CACHED_PLAN_JSON = stringPreferencesKey("cached_plan_json")
     }
 
     val settingsFlow: Flow<FocusSettings> = context.dataStore.data.map { prefs ->
@@ -48,6 +50,7 @@ class FocusPreferences(private val context: Context) {
             widgetView = WidgetView.fromKey(prefs[Keys.WIDGET_VIEW]),
             notificationsEnabled = prefs[Keys.NOTIFICATIONS] ?: true,
             upcomingDays = prefs[Keys.UPCOMING_DAYS] ?: 7,
+            cachedPlanJson = prefs[Keys.CACHED_PLAN_JSON],
         )
     }
 
@@ -61,6 +64,7 @@ class FocusPreferences(private val context: Context) {
         widgetView: WidgetView? = null,
         notificationsEnabled: Boolean? = null,
         upcomingDays: Int? = null,
+        cachedPlanJson: String? = null,
     ) {
         context.dataStore.edit { prefs ->
             if (apiBaseUrl != null) prefs[Keys.API_BASE_URL] = apiBaseUrl.trim().trimEnd('/')
@@ -70,6 +74,7 @@ class FocusPreferences(private val context: Context) {
             if (widgetView != null) prefs[Keys.WIDGET_VIEW] = widgetView.key
             if (notificationsEnabled != null) prefs[Keys.NOTIFICATIONS] = notificationsEnabled
             if (upcomingDays != null) prefs[Keys.UPCOMING_DAYS] = upcomingDays.coerceIn(1, 90)
+            if (cachedPlanJson != null) prefs[Keys.CACHED_PLAN_JSON] = cachedPlanJson
         }
     }
 }

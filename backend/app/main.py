@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.ai.llm_provider import LLMProvider
+from app.ai.service import PlanningService
 from app.api import health
 from app.api.v1.router import api_v1_router
 from app.config import Settings, get_settings
@@ -27,6 +29,7 @@ def create_app(
     *,
     settings: Settings | None = None,
     providers_override: dict[TaskSource, TaskProvider] | None = None,
+    llm_provider_override: LLMProvider | None = None,
     enable_background_sync: bool = True,
 ) -> FastAPI:
     cfg = settings or get_settings()
@@ -38,10 +41,16 @@ def create_app(
         init_db(engine)
         session_factory = build_session_factory(engine)
         providers = providers_override if providers_override is not None else build_providers(cfg)
+        planning_service = PlanningService(
+            session_factory=session_factory,
+            settings=cfg,
+            llm_provider=llm_provider_override,
+        )
         sync_service = SyncService(
             session_factory=session_factory,
             providers=providers,
             settings=cfg,
+            on_tasks_changed=lambda: planning_service.schedule_refresh(force=False),
         )
         sync_service.ensure_sync_state_rows()
 
@@ -50,6 +59,7 @@ def create_app(
         app.state.session_factory = session_factory
         app.state.providers = providers
         app.state.sync_service = sync_service
+        app.state.planning_service = planning_service
 
         bg_task: asyncio.Task[None] | None = None
         if enable_background_sync and cfg.sync_interval_seconds > 0:

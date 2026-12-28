@@ -14,6 +14,7 @@ import { QuickCapture } from "./components/QuickCapture";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TaskDetailPanel } from "./components/TaskDetailPanel";
 import { TaskRow } from "./components/TaskRow";
+import { TodaysFocusCard } from "./components/TodaysFocusCard";
 import { ApiError, FocusApiClient, generateRequestId } from "./lib/api";
 import { formatRelativeTime } from "./lib/format";
 import {
@@ -35,6 +36,7 @@ import {
 import type {
   AppSettings,
   CachedDashboard,
+  DailyPlanResponse,
   DashboardResponse,
   Priority,
   Task,
@@ -64,6 +66,8 @@ export function App() {
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [conflictTask, setConflictTask] = useState<Task | null>(null);
+  const [dailyPlan, setDailyPlan] = useState<DailyPlanResponse | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
   const captureInputRef = useRef<HTMLInputElement>(null);
 
   const client = useMemo(
@@ -124,11 +128,59 @@ export function App() {
     }
   }, [client, fetchDashboard, settings.bearerToken]);
 
+  const fetchDailyPlan = useCallback(async () => {
+    if (!settings.bearerToken) return;
+    try {
+      const plan = await client.getDailyPlan();
+      setDailyPlan(plan);
+    } catch {
+      // Planning is strictly optional; never disrupt the core dashboard if unavailable.
+    }
+  }, [client, settings.bearerToken]);
+
+  const handleRefreshPlan = useCallback(async () => {
+    if (!settings.bearerToken) return;
+    setPlanBusy(true);
+    try {
+      const plan = await client.refreshDailyPlan(true);
+      setDailyPlan(plan);
+    } catch {
+      // Ignore quietly; core dashboard remains functional.
+    } finally {
+      setPlanBusy(false);
+    }
+  }, [client, settings.bearerToken]);
+
+  const handleRecommendationFeedback = useCallback(
+    async (recId: string, decision: "yes" | "no") => {
+      setPlanBusy(true);
+      try {
+        await client.submitRecommendationFeedback(recId, decision);
+        await fetchDailyPlan();
+      } catch {
+        setBannerError("Could not save recommendation feedback.");
+      } finally {
+        setPlanBusy(false);
+      }
+    },
+    [client, fetchDailyPlan]
+  );
+
   useEffect(() => {
     if (settings.bearerToken) {
       void fetchDashboard();
+      void fetchDailyPlan();
     }
-  }, [fetchDashboard, settings.bearerToken]);
+  }, [fetchDailyPlan, fetchDashboard, settings.bearerToken]);
+
+  // Gently poll cached plan while the background CPU LLM run is in progress.
+  useEffect(() => {
+    if (!settings.bearerToken || dailyPlan?.status !== "generating") return;
+    const id = window.setInterval(() => {
+      void fetchDailyPlan();
+    }, 5_000);
+    return () => window.clearInterval(id);
+  }, [dailyPlan?.status, fetchDailyPlan, settings.bearerToken]);
 
   // Periodic background refresh
   useEffect(() => {
@@ -469,10 +521,21 @@ export function App() {
       </section>
     );
 
+    const focusSection = (
+      <TodaysFocusCard
+        plan={dailyPlan}
+        busy={planBusy}
+        onRefresh={() => void handleRefreshPlan()}
+        onFeedback={(id, decision) => void handleRecommendationFeedback(id, decision)}
+        onOpenExternal={openExternalUrl}
+      />
+    );
+
     if (mode === "expanded") {
       return (
         <div className="expanded-grid">
           <div className="expanded-col">
+            {focusSection}
             {overdueSection}
             {todaySection}
             {upcomingSection}
@@ -485,6 +548,7 @@ export function App() {
 
     return (
       <div className="content-area">
+        {focusSection}
         {overdueSection}
         {todaySection}
         {upcomingSection}

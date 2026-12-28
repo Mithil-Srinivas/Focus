@@ -46,7 +46,24 @@ class Settings(BaseSettings):
     sync_interval_seconds: int = Field(default=300, ge=0)
     http_timeout_seconds: float = Field(default=15.0, gt=0)
 
-    @field_validator("default_todoist_project_id", "default_clickup_list_id", mode="before")
+    # Phase 5: Optional local AI planning engine (CPU-first, replaceable OpenAI-compatible server)
+    llm_base_url: str = ""  # e.g. http://192.168.1.50:8080/v1 (llama.cpp) or http://.../v1 (Ollama)
+    llm_model: str = "qwen2.5-1.5b-instruct"
+    llm_api_key: SecretStr = Field(default=SecretStr(""))  # Optional; usually blank for local servers
+    llm_timeout_seconds: float = Field(default=300.0, gt=0)
+    llm_max_tokens: int = Field(default=512, ge=128, le=2048)
+
+    # Dedicated ClickUp list ID strictly reserved for AI planning memory (goals, activity, summaries)
+    clickup_ai_memory_list_id: str | None = None
+    ai_plan_cooldown_seconds: int = Field(default=1800, ge=0)  # 30 min default
+    ai_max_recommendations: int = Field(default=3, ge=1, le=5)
+
+    @field_validator(
+        "default_todoist_project_id",
+        "default_clickup_list_id",
+        "clickup_ai_memory_list_id",
+        mode="before",
+    )
     @classmethod
     def _empty_str_to_none(cls, value: str | None) -> str | None:
         if isinstance(value, str) and not value.strip():

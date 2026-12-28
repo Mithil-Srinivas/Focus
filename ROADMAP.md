@@ -2,8 +2,8 @@
 
 ## Current Status
 
-- **Active milestone:** Phase 4 (Android application & Niagara-first home-screen widget) — scaffolded & implemented in `android/`.
-- **Next milestone:** Compile & test Android APK on device (via GitHub Actions CI or local JDK 17 + Android cmdline-tools), then Phase 5 (Optional local LLM).
+- **Active milestone:** Phase 5 (Lightweight Local AI Planning Engine) — implemented in `backend/app/ai/`, `desktop/`, and `android/`.
+- **Next milestone:** Phase 6 (Future expansion, optional) — or deploy `llama.cpp` server on your local host and configure `LLM_BASE_URL` + `CLICKUP_AI_MEMORY_LIST_ID`.
 
 ## Phases
 
@@ -44,9 +44,13 @@
 - WorkManager 15-minute background sync + deduplicated overdue/priority notifications.
 - GitHub Actions workflow (`.github/workflows/android-apk.yml`) included to build `app-debug.apk` without requiring Android Studio locally.
 
-### Phase 5 — Optional local LLM integration (Not started)
-- Replaceable local inference adapter (Ollama / llama.cpp).
-- Read-only recommendations, prioritization assistance, workload summaries, and natural-language task creation *proposals* requiring explicit user confirmation.
+### Phase 5 — Optional local LLM integration (Completed)
+- Strictly isolated, non-conversational planning engine under `backend/app/ai/` (zero chatbot UI, zero autonomous task writes/deletes/deadline changes).
+- Replaceable OpenAI-compatible HTTP provider (`llama.cpp` / `Ollama` `/v1/chat/completions`), CPU-first with optional partial GPU offload for low-VRAM hosts (e.g., GeForce 940MX 2 GB).
+- Dedicated ClickUp AI Memory list (`CLICKUP_AI_MEMORY_LIST_ID`) excluded from normal task sync; stores structured `[GOAL]`, `[ACTIVITY]`, and rolling `[SUMMARY]` records with local SQLite cache.
+- Deterministic filtering + mandatory obligations + strict validation gate rejecting hallucinated task/goal IDs, mandatory duplicates, and recently dismissed suggestions.
+- Automatic deterministic fallback (including `workload_reduction`) when the LLM is unconfigured or offline.
+- Simple **Yes/No** `Today's Focus` integration in both the Windows desktop widget and the **`Focus` tab** of the single Android Niagara widget.
 
 ### Phase 6 — Future expansion (Not started)
 - Additional integrations, calendar sync, richer project knowledge, workload analysis.

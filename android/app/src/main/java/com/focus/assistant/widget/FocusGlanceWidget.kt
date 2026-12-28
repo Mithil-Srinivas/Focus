@@ -49,7 +49,9 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.focus.assistant.FocusApplication
 import com.focus.assistant.R
+import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.DashboardResponseDto
+import com.focus.assistant.data.model.RecommendationDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
 import com.focus.assistant.data.model.WidgetView
@@ -103,11 +105,15 @@ class FocusGlanceWidget : GlanceAppWidget() {
             val dashboard = cacheRow?.payloadJson?.let { raw ->
                 runCatching { json.decodeFromString<DashboardResponseDto>(raw) }.getOrNull()
             }
+            val dailyPlan = settings.cachedPlanJson?.let { raw ->
+                runCatching { json.decodeFromString<DailyPlanResponseDto>(raw) }.getOrNull()
+            }
 
             GlanceTheme {
                 WidgetContent(
                     context = context,
                     dashboard = dashboard,
+                    dailyPlan = dailyPlan,
                     cachedAtIso = cacheRow?.cachedAtIso,
                     pendingCount = pendingCount,
                     style = effectiveStyle,
@@ -201,6 +207,7 @@ private fun paletteFor(style: WidgetStyle): WidgetPalette = when (style) {
 private fun WidgetContent(
     context: Context,
     dashboard: DashboardResponseDto?,
+    dailyPlan: DailyPlanResponseDto?,
     cachedAtIso: String?,
     pendingCount: Int,
     style: WidgetStyle,
@@ -259,6 +266,11 @@ private fun WidgetContent(
             return@Column
         }
 
+        if (activeView == WidgetView.FOCUS) {
+            WidgetFocusView(dailyPlan = dailyPlan, palette = palette)
+            return@Column
+        }
+
         if (dashboard == null) {
             Text(
                 text = "Tap refresh to sync tasks",
@@ -273,6 +285,7 @@ private fun WidgetContent(
                 dashboard.overdue.forEach { add(WidgetEntry.TaskItem(it, isOverdue = true)) }
                 dashboard.today.forEach { add(WidgetEntry.TaskItem(it, isOverdue = false)) }
             }
+            WidgetView.FOCUS -> emptyList()
             WidgetView.UPCOMING -> dashboard.upcoming.map { WidgetEntry.TaskItem(it, isOverdue = false) }
             WidgetView.PROJECTS -> buildList {
                 dashboard.activeProjects.forEach { summary ->
@@ -288,6 +301,7 @@ private fun WidgetContent(
         if (itemsList.isEmpty()) {
             val emptyText = when (activeView) {
                 WidgetView.TODAY -> "All clear today — tap + to capture"
+                WidgetView.FOCUS -> "No suggestions yet"
                 WidgetView.UPCOMING -> "Nothing upcoming"
                 WidgetView.PROJECTS -> "No active ClickUp projects"
                 WidgetView.INBOX -> "Inbox is empty"
@@ -350,6 +364,212 @@ private fun WidgetContent(
                     }
                     Spacer(modifier = GlanceModifier.height(4.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetFocusView(
+    dailyPlan: DailyPlanResponseDto?,
+    palette: WidgetPalette,
+) {
+    val mandatory = dailyPlan?.mandatoryTasks.orEmpty()
+    val pendingRecs = buildList {
+        dailyPlan?.primaryRecommendation?.let { add(it) }
+        dailyPlan?.secondaryRecommendations?.let { addAll(it) }
+    }
+    val accepted = dailyPlan?.acceptedToday.orEmpty()
+
+    if (mandatory.isEmpty() && pendingRecs.isEmpty() && accepted.isEmpty()) {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(palette.rowBg)
+                .cornerRadius(12.dp)
+                .padding(10.dp)
+                .clickable(actionRunCallback<RefreshPlanWidgetAction>()),
+        ) {
+            Text(
+                text = "Tap to generate today's focus plan",
+                style = TextStyle(color = palette.mutedText, fontSize = 12.sp),
+            )
+        }
+        return
+    }
+
+    LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
+        // 1. Mandatory obligations (assignments due today/overdue/tomorrow) ALWAYS first.
+        if (mandatory.isNotEmpty()) {
+            item(itemId = -101L) {
+                Text(
+                    text = "DO FIRST (${mandatory.size})",
+                    style = TextStyle(
+                        color = palette.overdueText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            items(mandatory.take(4), itemId = { ("mand:${it.id}").hashCode().toLong() }) { task ->
+                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                    WidgetTaskRow(
+                        task = task,
+                        isOverdue = true,
+                        palette = palette,
+                        compact = false,
+                    )
+                    Spacer(modifier = GlanceModifier.height(4.dp))
+                }
+            }
+        }
+
+        // 2. Suggested next (1-3 project/learning/variety items shown directly, not just one).
+        if (pendingRecs.isNotEmpty()) {
+            item(itemId = -102L) {
+                Text(
+                    text = "THEN CONSIDER",
+                    style = TextStyle(
+                        color = palette.mutedText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                )
+            }
+            items(pendingRecs, itemId = { ("rec:${it.id}").hashCode().toLong() }) { rec ->
+                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                    WidgetRecommendationCard(rec = rec, palette = palette)
+                    Spacer(modifier = GlanceModifier.height(4.dp))
+                }
+            }
+        }
+
+        // 3. Accepted items selected for today.
+        if (accepted.isNotEmpty()) {
+            items(accepted, itemId = { ("acc:${it.id}").hashCode().toLong() }) { rec ->
+                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .background(palette.rowBg)
+                            .cornerRadius(10.dp)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
+                            .clickable(
+                                actionRunCallback<OpenTaskAction>(
+                                    actionParametersOf(
+                                        WidgetParamKeys.TaskUrl to (rec.associatedTaskUrl ?: ""),
+                                    )
+                                )
+                            ),
+                    ) {
+                        Text(
+                            text = "✓ ${rec.title}",
+                            style = TextStyle(
+                                color = palette.primaryText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.height(4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetRecommendationCard(
+    rec: RecommendationDto,
+    palette: WidgetPalette,
+) {
+    Column(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(palette.rowBg)
+            .cornerRadius(12.dp)
+            .padding(10.dp),
+    ) {
+        Text(
+            text = rec.title,
+            style = TextStyle(
+                color = palette.primaryText,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 2,
+            modifier = GlanceModifier.clickable(
+                actionRunCallback<OpenTaskAction>(
+                    actionParametersOf(
+                        WidgetParamKeys.TaskUrl to (rec.associatedTaskUrl ?: ""),
+                    )
+                )
+            ),
+        )
+        Spacer(modifier = GlanceModifier.height(3.dp))
+        Text(
+            text = rec.reason,
+            style = TextStyle(color = palette.mutedText, fontSize = 11.5.sp),
+            maxLines = 3,
+        )
+        Spacer(modifier = GlanceModifier.height(8.dp))
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .background(palette.pillActiveBg)
+                    .cornerRadius(999.dp)
+                    .padding(vertical = 5.dp)
+                    .clickable(
+                        actionRunCallback<RecommendationFeedbackAction>(
+                            actionParametersOf(
+                                WidgetParamKeys.RecId to rec.id,
+                                WidgetParamKeys.RecDecision to "yes",
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Yes",
+                    style = TextStyle(
+                        color = ColorProvider(Color.White),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+            Spacer(modifier = GlanceModifier.width(6.dp))
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .background(palette.pillBg)
+                    .cornerRadius(999.dp)
+                    .padding(vertical = 5.dp)
+                    .clickable(
+                        actionRunCallback<RecommendationFeedbackAction>(
+                            actionParametersOf(
+                                WidgetParamKeys.RecId to rec.id,
+                                WidgetParamKeys.RecDecision to "no",
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "No",
+                    style = TextStyle(
+                        color = palette.primaryText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
             }
         }
     }
@@ -469,7 +689,13 @@ private fun WidgetHeader(
             modifier = GlanceModifier
                 .size(30.dp)
                 .cornerRadius(15.dp)
-                .clickable(actionRunCallback<RefreshWidgetAction>()),
+                .clickable(
+                    if (activeView == WidgetView.FOCUS) {
+                        actionRunCallback<RefreshPlanWidgetAction>()
+                    } else {
+                        actionRunCallback<RefreshWidgetAction>()
+                    }
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Image(

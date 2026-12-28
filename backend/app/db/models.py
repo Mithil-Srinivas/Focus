@@ -172,3 +172,93 @@ class IdempotencyKeyModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+
+
+class AILearningGoalModel(Base):
+    """Local cache of established learning goals synced from the ClickUp AI Memory list."""
+
+    __tablename__ = "ai_learning_goals"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)  # ClickUp task ID or local slug
+    clickup_task_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    current_stage: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    recent_progress: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suggested_next_topic: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_activity_date: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD
+    resources: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class AIActivityLogModel(Base):
+    """Verified completed activity history (never invented by the LLM)."""
+
+    __tablename__ = "ai_activity_logs"
+    __table_args__ = (
+        Index("ix_ai_activity_date", "activity_date"),
+        UniqueConstraint("dedup_key", name="uq_ai_activity_dedup_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    dedup_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    clickup_task_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    activity: Mapped[str] = mapped_column(String(500), nullable=False)
+    goal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    project_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    source_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    activity_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD
+    effort: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    synced_to_clickup: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+class AIRecommendationModel(Base):
+    """Cached planning recommendations and simple Yes/No user feedback."""
+
+    __tablename__ = "ai_recommendations"
+    __table_args__ = (
+        Index("ix_ai_recs_plan_date", "plan_date"),
+        Index("ix_ai_recs_status", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    plan_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD in user tz
+    recommendation_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    associated_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    associated_learning_goal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    estimated_effort: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    origin: Mapped[str] = mapped_column(String(24), nullable=False, default="deterministic")  # llm | deterministic
+    rank_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")  # pending | accepted | dismissed | completed
+    subject_key: Mapped[str] = mapped_column(String(255), nullable=False)  # stable key for feedback/suppression
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AIPlanningStateModel(Base):
+    """Singleton status tracking for cached planning runs (prevents redundant inference)."""
+
+    __tablename__ = "ai_planning_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    plan_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="idle")  # idle | generating | ok | fallback | error
+    last_source: Mapped[str | None] = mapped_column(String(24), nullable=True)  # llm | deterministic
+    context_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_allowed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_memory_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)

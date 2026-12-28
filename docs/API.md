@@ -105,6 +105,14 @@ Common codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `confl
 - `GET /api/v1/preferences` — Returns user preferences (`timezone`, `default_capture_source`, `default_todoist_project_id`, `default_clickup_list_id`, `upcoming_days`, `widget_config`).
 - `PATCH /api/v1/preferences` — Partial update to user preferences.
 
+### Planning Engine (Optional Phase 5 — Read-only over tasks, Yes/No feedback)
+- `GET /api/v1/planning/plan?tz=...` — Instant cached read (never blocks on LLM inference). Returns `mandatory_tasks`, `primary_recommendation`, `secondary_recommendations`, `accepted_today`, `status`, `source` (`llm | deterministic`).
+- `POST /api/v1/planning/refresh?sync_wait=false` — Schedules async regeneration (`{"force": false}`), respecting cooldown & context hash.
+- `POST /api/v1/planning/recommendations/{rec_id}/feedback` — Simple Yes/No feedback (`{"decision": "yes" | "no"}`). Never mutates external Todoist/ClickUp tasks.
+- `GET /api/v1/planning/goals` — List cached established learning goals.
+- `GET /api/v1/planning/activity?limit=30` — List verified completed activity records.
+- `POST /api/v1/planning/memory/sync` — Sync `[GOAL]`, `[ACTIVITY]`, and rolling `[SUMMARY]` records with the dedicated `CLICKUP_AI_MEMORY_LIST_ID`.
+
 ## Client Caching & Conflict Strategy
 1. Cache responses locally alongside `server_time` and each task's `version`.
 2. Refresh incrementally using `GET /api/v1/tasks?updated_since=<last_server_time>` or full snapshot via `GET /api/v1/dashboard`.

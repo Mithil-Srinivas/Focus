@@ -124,3 +124,42 @@ export interface CachedDashboard {
   data: DashboardResponse;
   cachedAt: string;
 }
+
+export type RecommendationType =
+  | "continuity"
+  | "project_task"
+  | "learning"
+  | "variety"
+  | "workload_reduction";
+
+export interface Recommendation {
+  id: string;
+  plan_date: string;
+  recommendation_type: RecommendationType;
+  title: string;
+  reason: string;
+  associated_task_id: string | null;
+  associated_task_url: string | null;
+  associated_task_source: TaskSource | null;
+  associated_learning_goal_id: string | null;
+  associated_learning_goal_name: string | null;
+  priority: "high" | "medium" | "low";
+  estimated_effort: string | null;
+  origin: "llm" | "deterministic";
+  rank_order: number;
+  status: "pending" | "accepted" | "dismissed" | "completed";
+}
+
+export interface DailyPlanResponse {
+  plan_date: string;
+  timezone: string;
+  status: "idle" | "generating" | "ok" | "fallback" | "error";
+  source: "llm" | "deterministic" | null;
+  llm_configured: boolean;
+  generated_at: string | null;
+  last_error: string | null;
+  mandatory_tasks: Task[];
+  primary_recommendation: Recommendation | null;
+  secondary_recommendations: Recommendation[];
+  accepted_today: Recommendation[];
+}

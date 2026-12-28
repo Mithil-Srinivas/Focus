@@ -854,3 +854,139 @@ body,
   align-items: center;
   gap: 4px;
 }
+
+/* Today's Focus (Phase 5 optional planning card — Yes/No only) */
+.focus-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-mandatory-line {
+  font-size: 11.5px;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  line-height: 1.35;
+}
+
+.focus-origin {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--accent);
+  background: rgba(99, 102, 241, 0.14);
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+
+.focus-rec-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.focus-rec-item + .focus-rec-item {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.focus-rec-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.focus-rec-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.focus-rec-reason {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.38;
+}
+
+.focus-rec-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.focus-rec-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.focus-rec-actions {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.focus-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.focus-btn.yes {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.focus-btn.yes:hover {
+  background: var(--accent-hover);
+}
+
+.focus-btn.no:hover {
+  background: var(--bg-hover);
+}
+
+.focus-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.focus-accepted-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.focus-more-toggle {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.focus-more-toggle:hover {
+  color: var(--text);
+}

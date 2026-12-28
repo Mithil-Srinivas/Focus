@@ -1,8 +1,12 @@
 package com.focus.assistant.data.api
 
 import com.focus.assistant.data.model.CreateTaskRequestDto
+import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.DashboardResponseDto
 import com.focus.assistant.data.model.ErrorEnvelopeDto
+import com.focus.assistant.data.model.FeedbackRequestDto
+import com.focus.assistant.data.model.RecommendationDto
+import com.focus.assistant.data.model.RefreshPlanRequestDto
 import com.focus.assistant.data.model.SyncTriggerRequestDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.TaskStateActionRequestDto
@@ -126,5 +130,43 @@ class FocusApiClient(
         val encoded = URLEncoder.encode(taskId, StandardCharsets.UTF_8.name())
         val payload = json.encodeToString(TaskStateActionRequestDto(expectedVersion = expectedVersion))
         return execute(baseUrl, token, "/api/v1/tasks/$encoded/complete", method = "POST", bodyJson = payload)
+    }
+
+    suspend fun getDailyPlan(baseUrl: String, token: String): DailyPlanResponseDto {
+        val tz = URLEncoder.encode(ZoneId.systemDefault().id, StandardCharsets.UTF_8.name())
+        return execute(baseUrl, token, "/api/v1/planning/plan?tz=$tz")
+    }
+
+    suspend fun refreshDailyPlan(
+        baseUrl: String,
+        token: String,
+        force: Boolean = true,
+    ): DailyPlanResponseDto {
+        val tz = URLEncoder.encode(ZoneId.systemDefault().id, StandardCharsets.UTF_8.name())
+        val payload = json.encodeToString(RefreshPlanRequestDto(force = force))
+        return execute(
+            baseUrl = baseUrl,
+            token = token,
+            path = "/api/v1/planning/refresh?tz=$tz&sync_wait=false",
+            method = "POST",
+            bodyJson = payload,
+        )
+    }
+
+    suspend fun submitRecommendationFeedback(
+        baseUrl: String,
+        token: String,
+        recId: String,
+        decision: String,
+    ): RecommendationDto {
+        val encoded = URLEncoder.encode(recId, StandardCharsets.UTF_8.name())
+        val payload = json.encodeToString(FeedbackRequestDto(decision = decision))
+        return execute(
+            baseUrl = baseUrl,
+            token = token,
+            path = "/api/v1/planning/recommendations/$encoded/feedback",
+            method = "POST",
+            bodyJson = payload,
+        )
     }
 }

@@ -120,9 +120,10 @@ enum class WidgetStyle(val key: String, val label: String) {
     }
 }
 
-/** Switchable widget & app dashboard views (extensible for Phase 5 LLM view). */
+/** Switchable widget & app dashboard views (including Phase 5 Focus AI tab). */
 enum class WidgetView(val key: String, val shortLabel: String, val title: String) {
     TODAY("today", "Today", "Today"),
+    FOCUS("focus", "Focus", "Today's Focus"),
     UPCOMING("upcoming", "Soon", "Upcoming"),
     PROJECTS("projects", "Projects", "ClickUp Projects"),
     INBOX("inbox", "Inbox", "Inbox");
@@ -132,3 +133,47 @@ enum class WidgetView(val key: String, val shortLabel: String, val title: String
             entries.firstOrNull { it.key == key } ?: TODAY
     }
 }
+
+@Serializable
+data class RecommendationDto(
+    val id: String,
+    @SerialName("plan_date") val planDate: String,
+    @SerialName("recommendation_type") val recommendationType: String,
+    val title: String,
+    val reason: String,
+    @SerialName("associated_task_id") val associatedTaskId: String? = null,
+    @SerialName("associated_task_url") val associatedTaskUrl: String? = null,
+    @SerialName("associated_task_source") val associatedTaskSource: String? = null,
+    @SerialName("associated_learning_goal_id") val associatedLearningGoalId: String? = null,
+    @SerialName("associated_learning_goal_name") val associatedLearningGoalName: String? = null,
+    val priority: String = "medium",
+    @SerialName("estimated_effort") val estimatedEffort: String? = null,
+    val origin: String = "deterministic",
+    @SerialName("rank_order") val rankOrder: Int = 0,
+    val status: String = "pending",
+)
+
+@Serializable
+data class DailyPlanResponseDto(
+    @SerialName("plan_date") val planDate: String,
+    val timezone: String,
+    val status: String,
+    val source: String? = null,
+    @SerialName("llm_configured") val llmConfigured: Boolean = false,
+    @SerialName("generated_at") val generatedAt: String? = null,
+    @SerialName("last_error") val lastError: String? = null,
+    @SerialName("mandatory_tasks") val mandatoryTasks: List<TaskDto> = emptyList(),
+    @SerialName("primary_recommendation") val primaryRecommendation: RecommendationDto? = null,
+    @SerialName("secondary_recommendations") val secondaryRecommendations: List<RecommendationDto> = emptyList(),
+    @SerialName("accepted_today") val acceptedToday: List<RecommendationDto> = emptyList(),
+)
+
+@Serializable
+data class FeedbackRequestDto(
+    val decision: String, // "yes" | "no"
+)
+
+@Serializable
+data class RefreshPlanRequestDto(
+    val force: Boolean = false,
+)

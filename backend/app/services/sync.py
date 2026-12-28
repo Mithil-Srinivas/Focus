@@ -159,10 +159,12 @@ class SyncService:
         session_factory: sessionmaker[Session],
         providers: dict[TaskSource, TaskProvider],
         settings: Settings,
+        on_tasks_changed: object | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._providers = providers
         self._settings = settings
+        self._on_tasks_changed = on_tasks_changed
         self._locks: dict[TaskSource, asyncio.Lock] = {
             source: asyncio.Lock() for source in providers
         }
@@ -257,21 +259,43 @@ class SyncService:
 
             synced_at = utcnow()
             removed_count = 0
+            memory_list_id = (
+                self._settings.clickup_ai_memory_list_id
+                if source == TaskSource.CLICKUP
+                else None
+            )
             with self._session_factory() as session:
                 project_names: dict[str, str] = {}
                 for proj in external_projects:
+                    if memory_list_id and proj.external_id == memory_list_id:
+                        # Keep AI planning memory strictly isolated from normal user projects.
+                        continue
                     upsert_external_project(session, proj, synced_at)
                     project_names[proj.external_id] = proj.name
 
                 seen_external_ids: set[str] = set()
+                changed_count = 0
                 for task in external_tasks:
+                    if memory_list_id and task.project_external_id == memory_list_id:
+                        # Keep AI memory records out of the user's normal task list.
+                        continue
                     seen_external_ids.add(task.external_id)
                     p_name = (
                         project_names.get(task.project_external_id)
                         if task.project_external_id
                         else None
                     )
-                    upsert_external_task(session, task, synced_at=synced_at, project_name=p_name)
+                    existing_ver = session.scalar(
+                        select(TaskModel.version).where(
+                            TaskModel.source == task.source.value,
+                            TaskModel.external_id == task.external_id,
+                        )
+                    )
+                    record = upsert_external_task(
+                        session, task, synced_at=synced_at, project_name=p_name
+                    )
+                    if existing_ver is None or record.version != existing_ver:
+                        changed_count += 1
 
                 # Mark previously open tasks missing from upstream's open list as removed remotely.
                 cached_open = session.scalars(
@@ -296,6 +320,12 @@ class SyncService:
                 state.last_error_message = None
                 state.items_synced = len(external_tasks)
                 session.commit()
+
+            if (changed_count > 0 or removed_count > 0) and callable(self._on_tasks_changed):
+                try:
+                    self._on_tasks_changed()
+                except Exception:
+                    logger.debug("on_tasks_changed hook failed", exc_info=True)
 
             return SyncResultItem(
                 source=source,

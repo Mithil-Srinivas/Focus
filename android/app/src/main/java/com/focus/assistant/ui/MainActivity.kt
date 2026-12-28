@@ -11,7 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,6 +66,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focus.assistant.FocusApplication
+import com.focus.assistant.data.model.DailyPlanResponseDto
+import com.focus.assistant.data.model.RecommendationDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
 import com.focus.assistant.data.model.WidgetView
@@ -104,6 +108,7 @@ class MainActivity : ComponentActivity() {
             FocusTheme {
                 val settings by app.preferences.settingsFlow.collectAsState(initial = FocusSettings())
                 var snapshot by remember { mutableStateOf(DashboardSnapshot(null, null, 0)) }
+                var dailyPlan by remember { mutableStateOf<DailyPlanResponseDto?>(null) }
                 var activeView by remember { mutableStateOf(WidgetView.TODAY) }
                 var refreshing by remember { mutableStateOf(false) }
                 var showSettings by remember { mutableStateOf(false) }
@@ -112,6 +117,7 @@ class MainActivity : ComponentActivity() {
                 suspend fun reload(triggerSync: Boolean) {
                     refreshing = true
                     snapshot = app.repository.refreshDashboard(triggerUpstreamSync = triggerSync)
+                    dailyPlan = app.repository.getCachedPlan()
                     refreshing = false
                 }
 
@@ -119,6 +125,7 @@ class MainActivity : ComponentActivity() {
                     val saved = app.preferences.current()
                     activeView = saved.widgetView
                     snapshot = app.repository.getCachedSnapshot()
+                    dailyPlan = app.repository.getCachedPlan()
                     if (saved.isConfigured) {
                         reload(triggerSync = false)
                     } else {
@@ -129,6 +136,7 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     settings = settings,
                     snapshot = snapshot,
+                    dailyPlan = dailyPlan,
                     activeView = activeView,
                     refreshing = refreshing,
                     onSelectView = { view ->
@@ -138,7 +146,31 @@ class MainActivity : ComponentActivity() {
                             FocusGlanceWidget.updateAllWidgets(this@MainActivity)
                         }
                     },
-                    onRefresh = { scope.launch { reload(triggerSync = true) } },
+                    onRefresh = {
+                        scope.launch {
+                            if (activeView == WidgetView.FOCUS) {
+                                refreshing = true
+                                dailyPlan = app.repository.refreshPlan(force = true)
+                                refreshing = false
+                            } else {
+                                reload(triggerSync = true)
+                            }
+                        }
+                    },
+                    onRecommendationFeedback = { recId, decision ->
+                        scope.launch {
+                            val outcome = app.repository.submitRecommendationFeedback(recId, decision)
+                            dailyPlan = app.repository.getCachedPlan()
+                            val msg = when (outcome) {
+                                is ActionOutcome.Success -> outcome.message
+                                is ActionOutcome.Error -> outcome.message
+                                else -> null
+                            }
+                            if (!msg.isNullOrBlank()) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onOpenSettings = { showSettings = true },
                     onQuickCapture = {
                         startActivity(Intent(this, QuickCaptureActivity::class.java))
@@ -197,10 +229,12 @@ class MainActivity : ComponentActivity() {
 private fun MainScreen(
     settings: FocusSettings,
     snapshot: DashboardSnapshot,
+    dailyPlan: DailyPlanResponseDto?,
     activeView: WidgetView,
     refreshing: Boolean,
     onSelectView: (WidgetView) -> Unit,
     onRefresh: () -> Unit,
+    onRecommendationFeedback: (String, String) -> Unit,
     onOpenSettings: () -> Unit,
     onQuickCapture: () -> Unit,
     onComplete: (TaskDto) -> Unit,
@@ -288,6 +322,7 @@ private fun MainScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(FocusSurface)
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -322,6 +357,73 @@ private fun MainScreen(
                         } else {
                             items(data.today, key = { it.id }) { task ->
                                 TaskCard(task, isOverdue = false, onComplete = onComplete, onOpen = onOpenTask)
+                            }
+                        }
+                    }
+
+                    WidgetView.FOCUS -> {
+                        val mandatory = dailyPlan?.mandatoryTasks.orEmpty()
+                        if (mandatory.isNotEmpty()) {
+                            item { SectionHeader("Do First · Obligations", mandatory.size, FocusOverdue) }
+                            items(mandatory, key = { "mand:${it.id}" }) { task ->
+                                TaskCard(task, isOverdue = true, onComplete = onComplete, onOpen = onOpenTask)
+                            }
+                            item { Spacer(Modifier.height(6.dp)) }
+                        }
+
+                        val allPending = buildList {
+                            dailyPlan?.primaryRecommendation?.let { add(it) }
+                            dailyPlan?.secondaryRecommendations?.let { addAll(it) }
+                        }
+                        item {
+                            val label = if (dailyPlan?.source == "llm") "Then Consider · Local AI" else "Then Consider"
+                            SectionHeader(label, allPending.size, FocusMuted)
+                        }
+                        if (allPending.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = FocusSurface,
+                                    modifier = Modifier.fillMaxWidth().clickable { onRefresh() },
+                                ) {
+                                    Text(
+                                        text = "No optional suggestion — tap to refresh.",
+                                        color = FocusMuted,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(14.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(allPending, key = { it.id }) { rec ->
+                                RecommendationCard(
+                                    rec = rec,
+                                    onFeedback = onRecommendationFeedback,
+                                    onOpenUrl = { url ->
+                                        if (!url.isNullOrBlank()) {
+                                            runCatching { onOpenTask(TaskDto(id = "", source = rec.associatedTaskSource ?: "clickup", externalId = "", title = rec.title, externalUrl = url, lastSyncedAt = "", updatedAt = "", version = 1)) }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        val accepted = dailyPlan?.acceptedToday.orEmpty()
+                        if (accepted.isNotEmpty()) {
+                            item { Spacer(Modifier.height(6.dp)) }
+                            item { SectionHeader("Selected Today", accepted.size, FocusMuted) }
+                            items(accepted, key = { "acc:${it.id}" }) { rec ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = FocusSurfaceAlt,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = "✓ ${rec.title}",
+                                        color = FocusText,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -396,6 +498,44 @@ private fun MainScreen(
                 }
 
                 item { Spacer(Modifier.height(72.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationCard(
+    rec: RecommendationDto,
+    onFeedback: (String, String) -> Unit,
+    onOpenUrl: (String?) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = FocusSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { if (!rec.associatedTaskUrl.isNullOrBlank()) onOpenUrl(rec.associatedTaskUrl) },
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(rec.title, color = FocusText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(rec.reason, color = FocusMuted, fontSize = 12.5.sp)
+            val meta = buildList {
+                if (!rec.associatedLearningGoalName.isNullOrBlank()) add(rec.associatedLearningGoalName)
+                if (!rec.estimatedEffort.isNullOrBlank()) add(rec.estimatedEffort)
+            }.joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(meta, color = FocusMuted, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onFeedback(rec.id, "yes") }) {
+                    Text("Yes")
+                }
+                TextButton(onClick = { onFeedback(rec.id, "no") }) {
+                    Text("No", color = FocusMuted)
+                }
             }
         }
     }
