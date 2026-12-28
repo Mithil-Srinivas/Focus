@@ -272,12 +272,26 @@ class ClickUpLearningCandidate:
     subject_id: str  # ClickUp folder_id
     subject_name: str  # e.g. "Compiler Design"
     list_name: str | None
-    chapter_tag: str | None  # e.g. "ch-1"
+    chapter_tag: str | None  # Optional: e.g. "ch-1" (None when subject doesn't use chapter tags)
+    chapter_remaining: int | None  # Open subtopics left in chapter_tag (None when untagged)
+    subject_open_count: int  # Total open subtopics left in this subject folder
     topic_title: str
     status_label: str | None
     external_url: str | None
     selection_reason: str  # "continue_in_progress" | "continue_chapter" | "rotate_subject" | "next_in_order"
     days_since_last_study: int | None
+
+    @property
+    def context_note(self) -> str:
+        """Plain-English hint for the LLM (avoids exposing raw snake_case enum names)."""
+        if self.selection_reason == "continue_in_progress":
+            return f"Currently in progress in {self.subject_name}."
+        if self.selection_reason == "continue_chapter" and self.chapter_tag:
+            rem = self.chapter_remaining or 1
+            return f"Continues chapter '{self.chapter_tag}' ({rem} left)."
+        if self.selection_reason == "rotate_subject":
+            return f"Previous chapter finished; switch to {self.subject_name} for variety."
+        return f"Next ordered subtopic in {self.subject_name} ({self.subject_open_count} left)."
 
 
 def select_clickup_learning_candidates(
@@ -396,6 +410,16 @@ def select_clickup_learning_candidates(
             tier = 3 if (should_rotate_away_from_last and fid == last_folder_id) else 2
             tie = -(days_since if days_since is not None else 999)
 
+        # Chapter tags are optional: if the subject uses tags, count remaining in chosen chapter.
+        chosen_tag = _chapter_tag(chosen)
+        chapter_remaining: int | None = None
+        if chosen_tag is not None:
+            chapter_remaining = sum(
+                1
+                for t in eligible
+                if (_chapter_tag(t) or "").lower() == chosen_tag.lower()
+            )
+
         ranked.append(
             (
                 (tier, tie, subject_names[fid].lower()),
@@ -404,7 +428,9 @@ def select_clickup_learning_candidates(
                     subject_id=fid,
                     subject_name=subject_names[fid],
                     list_name=chosen.project_name,
-                    chapter_tag=_chapter_tag(chosen),
+                    chapter_tag=chosen_tag,
+                    chapter_remaining=chapter_remaining,
+                    subject_open_count=len(eligible),
                     topic_title=chosen.title,
                     status_label=chosen.status_label,
                     external_url=chosen.external_url,

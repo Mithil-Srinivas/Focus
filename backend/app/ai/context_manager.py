@@ -175,10 +175,15 @@ class PlanningContext:
                 {
                     "id": c.task_id,
                     "subject": c.subject_name,
-                    "chapter_tag": c.chapter_tag,
                     "topic": c.topic_title[:60],
                     "status": c.status_label,
-                    "why": c.selection_reason,
+                    "open_in_subject": c.subject_open_count,
+                    **(
+                        {"chapter_tag": c.chapter_tag, "chapter_remaining": c.chapter_remaining}
+                        if c.chapter_tag
+                        else {}
+                    ),
+                    "note": c.context_note,
                     "days_since": c.days_since_last_study,
                 }
                 for c in self.learning_candidates[:5]

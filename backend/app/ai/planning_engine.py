@@ -37,6 +37,7 @@ General rules:
 - Skip avoid_keys. Prefer quality over quantity.
 - Recent activity is supporting context, not proof that a task is relevant.
 - Reasons must explain a concrete connection using only the supplied data. Never fabricate progress, upcoming work, or project relationships.
+- Write natural reasons; never quote internal JSON keys or snake_case labels like next_in_order.
 
 Section 1 — tasks (use task_candidates and project_docs):
 - Use project_docs to tell active focus apart from long-term ideas or low-priority items. Never assume a task is important merely because it exists in a project.
@@ -211,11 +212,12 @@ def validate_habit_drafts(
             continue
         seen.add(subject_key)
 
+        habit = ctx.habit_by_task_id[task_id]
         validated.append(
             ValidatedRecommendation(
                 section=RecommendationSection.HABITS,
                 recommendation_type=RecommendationType.HABIT,
-                title=draft.title.strip(),
+                title=habit.title,
                 reason=draft.reason.strip(),
                 associated_task_id=task_id,
                 associated_habit_id=None,
@@ -293,11 +295,12 @@ def validate_learning_drafts(
             continue
         seen.add(subject_key)
 
+        learning = ctx.learning_by_task_id[task_id]
         validated.append(
             ValidatedRecommendation(
                 section=RecommendationSection.LEARNING,
                 recommendation_type=RecommendationType(draft.recommendation_type),
-                title=draft.title.strip(),
+                title=learning.topic_title,
                 reason=draft.reason.strip(),
                 associated_task_id=task_id,
                 associated_habit_id=None,

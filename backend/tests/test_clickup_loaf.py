@@ -182,3 +182,46 @@ def test_loaf_auto_discovery_excludes_from_dashboard_and_rotates_on_finished_cha
             assert learn2[0].subject_name == "CUDA Learning"
             assert learn2[0].topic_title == "Thread blocks"
             assert learn2[0].selection_reason == "rotate_subject"
+            assert learn2[0].chapter_tag == "ch-1"
+            assert learn2[0].chapter_remaining == 1
+            assert "next_in_order" not in learn2[0].context_note
+
+            # Untagged subject works cleanly in ClickUp order without requiring chapter tags.
+            untagged_proj = ProjectModel(
+                source="clickup",
+                external_id="list-math",
+                name="Topics",
+                parent_name="loaf / Linear Algebra",
+                space_id="space-loaf",
+                folder_id="folder-math",
+            )
+            m1 = TaskModel(
+                source="clickup",
+                external_id="m-1",
+                title="Vectors",
+                project_external_id="list-math",
+                labels=[],
+                order_index=1.0,
+            )
+            m2 = TaskModel(
+                source="clickup",
+                external_id="m-2",
+                title="Eigenvalues",
+                project_external_id="list-math",
+                labels=[],
+                order_index=2.0,
+            )
+            session.add_all([untagged_proj, m1, m2])
+            session.commit()
+            cls2 = classify_clickup_projects(
+                [normal_proj, habits_proj, compiler_proj, cuda_learn_proj, untagged_proj], settings
+            )
+            learn3 = select_clickup_learning_candidates(session, cls2, tz=tz, reference_date=today)
+            math_cand = next(c for c in learn3 if c.subject_name == "Linear Algebra")
+            assert math_cand.topic_title == "Vectors"
+            assert math_cand.chapter_tag is None
+            assert math_cand.chapter_remaining is None
+            assert math_cand.subject_open_count == 2
+            assert "Linear Algebra" in math_cand.context_note
+            assert "next_in_order" not in math_cand.context_note
+            assert "rotate_subject" not in math_cand.context_note
