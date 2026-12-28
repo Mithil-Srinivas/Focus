@@ -73,10 +73,19 @@ class FocusRepository(
                     cachedAtIso = nowIso,
                 )
             )
-            // Also refresh cached planning view non-fatally.
+            // Also refresh cached planning view non-fatally; kick off first run if server is idle.
             runCatching {
                 val plan = api.getDailyPlan(settings.apiBaseUrl, settings.bearerToken)
-                preferences.update(cachedPlanJson = json.encodeToString(plan))
+                val updatedPlan = if (
+                    plan.status == "idle" &&
+                    plan.primaryRecommendation == null &&
+                    plan.acceptedToday.isEmpty()
+                ) {
+                    api.refreshDailyPlan(settings.apiBaseUrl, settings.bearerToken, force = false)
+                } else {
+                    plan
+                }
+                preferences.update(cachedPlanJson = json.encodeToString(updatedPlan))
             }
             FocusGlanceWidget.updateAllWidgets(context)
             DashboardSnapshot(

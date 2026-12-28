@@ -107,6 +107,21 @@ export function App() {
     }
   }, [client, settings.bearerToken, settings.upcomingDays]);
 
+  const fetchDailyPlan = useCallback(async () => {
+    if (!settings.bearerToken) return;
+    try {
+      const plan = await client.getDailyPlan();
+      setDailyPlan(plan);
+      // Fresh backend with no cached plan yet: quietly kick off the first background run.
+      if (plan.status === "idle" && !plan.primary_recommendation && plan.accepted_today.length === 0) {
+        const started = await client.refreshDailyPlan(false);
+        setDailyPlan(started);
+      }
+    } catch {
+      // Planning is strictly optional; never disrupt the core dashboard if unavailable.
+    }
+  }, [client, settings.bearerToken]);
+
   const handleSyncAndRefresh = useCallback(async () => {
     if (!settings.bearerToken) {
       setShowSettings(true);
@@ -116,6 +131,7 @@ export function App() {
     try {
       await client.triggerSync(undefined, true);
       await fetchDashboard();
+      await fetchDailyPlan();
     } catch (err) {
       if (err instanceof ApiError) {
         setIsOffline(err.code === "network_error");
@@ -126,17 +142,7 @@ export function App() {
     } finally {
       setSyncing(false);
     }
-  }, [client, fetchDashboard, settings.bearerToken]);
-
-  const fetchDailyPlan = useCallback(async () => {
-    if (!settings.bearerToken) return;
-    try {
-      const plan = await client.getDailyPlan();
-      setDailyPlan(plan);
-    } catch {
-      // Planning is strictly optional; never disrupt the core dashboard if unavailable.
-    }
-  }, [client, settings.bearerToken]);
+  }, [client, fetchDailyPlan, fetchDashboard, settings.bearerToken]);
 
   const handleRefreshPlan = useCallback(async () => {
     if (!settings.bearerToken) return;

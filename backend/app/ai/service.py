@@ -165,6 +165,16 @@ class PlanningService:
             return self.get_current_plan(tz_override=tz_override)
 
         async with self._lock:
+            # Pull latest [GOAL]/[ACTIVITY] memory from ClickUp non-fatally before building context.
+            if self._memory.is_configured():
+                try:
+                    with self._session_factory() as mem_session:
+                        tz_mem = self._resolve_tz(mem_session, tz_override)
+                        today_mem = utcnow().astimezone(tz_mem).date()
+                        await self._memory.sync_memory(mem_session, today_mem)
+                except Exception:
+                    logger.warning("AI memory sync failed during refresh; continuing with local cache.")
+
             now = utcnow()
             with self._session_factory() as session:
                 tz = self._resolve_tz(session, tz_override)
