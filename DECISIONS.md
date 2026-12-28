@@ -49,6 +49,10 @@ This file records significant architectural decisions and the reasoning behind t
 - **Decision:** Provide `POST /api/v1/sync/webhook/{source}` authenticated via per-source shared secret headers (`X-Webhook-Secret`) that triggers a coalesced sync, paired with optional periodic polling (`SYNC_INTERVAL_SECONDS`) and manual refresh (`POST /api/v1/sync`).
 - **Why:** Avoids brittle vendor-specific payload parsing and still cuts polling latency while respecting rate limits via sync cooldowns.
 
+## ADR-012: Separate Tasks, Habits, and Learning Pipelines + Read-Only ClickUp Docs
+- **Decision:** Keep Habits (`habits`, `habit_sessions`), Learning (`learning_goals`, `learning_topics`, `learning_sessions`), and Tasks (`tasks`) in separate data models and independent candidate-selection/validation pipelines. Use existing ClickUp Project Docs (API v3, read-only, TTL-cached) as project context instead of creating a separate Project Information Cards database.
+- **Why:** Weekly recurring habits, ordered prerequisite-driven learning roadmaps, and deadline/project tasks have fundamentally different eligibility and pacing semantics. Accepting a recommendation (`Yes`) never marks tasks complete, logs habit sessions, or changes learning progress.
+
 ## Decisions That Would Be Expensive to Change Later
 1. `(source, external_id)` identity & internal UUID scheme (ADR-003).
 2. `due_date` vs. `due_datetime` timezone representation (ADR-004).

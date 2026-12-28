@@ -92,9 +92,28 @@ Common codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `confl
 - `POST /api/v1/tasks/{task_id}/complete` — Mark task complete on the authoritative source. Accepts optional `expected_version`.
 - `POST /api/v1/tasks/{task_id}/reopen` — Reopen task on the authoritative source. Accepts optional `expected_version`.
 
-### Projects
+### Projects & Read-Only ClickUp Docs
 - `GET /api/v1/projects?source=clickup&active_only=true` — List synchronized projects/lists with open task counts.
 - `PATCH /api/v1/projects/{project_id}` — Update app-specific metadata (`is_active`, `notes`, `pinned`) without modifying external service data.
+- `GET /api/v1/projects/docs` — List cached read-only ClickUp Project Docs (API v3 excerpts associated with Lists/Folders/Spaces).
+- `POST /api/v1/projects/docs/refresh?force=false` — Refresh cached ClickUp Project Docs (never modifies Docs).
+
+### Habits (Separate Recurring System)
+- `GET /api/v1/habits?active_only=false&tz=...` — List habits with Mon–Sun weekly stats (`completed_this_week`, `remaining_this_week`, `pace_status`, `completed_today`, `days_since_last_session`).
+- `POST /api/v1/habits` — Create habit (`name`, `weekly_target`, optional `description`, `estimated_duration_minutes`, `notes`).
+- `GET / PATCH / DELETE /api/v1/habits/{habit_id}` — View, edit, pause/resume (`is_active`), or delete a habit.
+- `GET / POST /api/v1/habits/{habit_id}/sessions` — List or explicitly log a completed habit session (the ONLY way completion counts increment).
+- `DELETE /api/v1/habits/sessions/{session_id}` — Delete a recorded session.
+
+### Learning (Separate Manual Roadmaps)
+- `GET /api/v1/learning/goals?active_only=false&tz=...` — List learning goals with progress counts, last studied topic/date, and next eligible leaf topic.
+- `POST /api/v1/learning/goals` — Create a learning goal.
+- `GET / PATCH / DELETE /api/v1/learning/goals/{goal_id}` — Fetch full nested topic tree, pause/resume/edit, or delete a goal.
+- `POST /api/v1/learning/goals/{goal_id}/topics` — Add a topic or nested subtopic (`parent_topic_id`, `prerequisite_ids`, `status`).
+- `POST /api/v1/learning/goals/{goal_id}/topics/reorder` — Manually reorder topics (validates no parent cycles).
+- `PATCH / DELETE /api/v1/learning/topics/{topic_id}` — Update status (`not_started | in_progress | completed`), prerequisites (cycle-checked), or notes; delete topic.
+- `GET / POST /api/v1/learning/goals/{goal_id}/sessions` — List or explicitly log a study session (never auto-completes a topic).
+- `DELETE /api/v1/learning/sessions/{session_id}` — Delete a recorded study session.
 
 ### Synchronization
 - `GET /api/v1/sync/status` — Current sync status, timestamps, item counts, and any sanitized error per source.
@@ -105,10 +124,10 @@ Common codes: `unauthorized` (401), `forbidden` (403), `not_found` (404), `confl
 - `GET /api/v1/preferences` — Returns user preferences (`timezone`, `default_capture_source`, `default_todoist_project_id`, `default_clickup_list_id`, `upcoming_days`, `widget_config`).
 - `PATCH /api/v1/preferences` — Partial update to user preferences.
 
-### Planning Engine (Optional Phase 5 — Read-only over tasks, Yes/No feedback)
-- `GET /api/v1/planning/plan?tz=...` — Instant cached read (never blocks on LLM inference). Returns `mandatory_tasks`, `primary_recommendation`, `secondary_recommendations`, `accepted_today`, `status`, `source` (`llm | deterministic`).
-- `POST /api/v1/planning/refresh?sync_wait=false` — Schedules async regeneration (`{"force": false}`), respecting cooldown & context hash.
-- `POST /api/v1/planning/recommendations/{rec_id}/feedback` — Simple Yes/No feedback (`{"decision": "yes" | "no"}`). Never mutates external Todoist/ClickUp tasks.
+### Planning Engine (Optional Phase 5 — Three Independent Pipelines, Read-only over tasks, Yes/No feedback)
+- `GET /api/v1/planning/plan?tz=...` — Instant cached read (never blocks on LLM inference). Returns `mandatory_tasks`, `tasks_section`, `habits_section`, `learning_section` (each with `primary`, `alternatives`, `accepted`, `source`, `empty_reason`), plus legacy flat fields (`primary_recommendation`, `secondary_recommendations`, `accepted_today`).
+- `POST /api/v1/planning/refresh?sync_wait=false` — Schedules async regeneration (`{"force": false}`), refreshing ClickUp Docs cache non-fatally and respecting cooldown & context hash.
+- `POST /api/v1/planning/recommendations/{rec_id}/feedback` — Simple Yes/No feedback (`{"decision": "yes" | "no"}`). Never mutates external tasks, habit sessions, or learning progress.
 - `GET /api/v1/planning/goals` — List cached established learning goals.
 - `GET /api/v1/planning/activity?limit=30` — List verified completed activity records.
 - `POST /api/v1/planning/memory/sync` — Sync `[GOAL]`, `[ACTIVITY]`, and rolling `[SUMMARY]` records with the dedicated `CLICKUP_AI_MEMORY_LIST_ID`.

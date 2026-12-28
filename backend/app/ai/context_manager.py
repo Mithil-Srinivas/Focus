@@ -1,4 +1,4 @@
-"""Builds compact, token-budgeted planning context from authoritative local data."""
+"""Builds compact, strictly separated planning contexts for Tasks (+ ClickUp Docs), Habits, and Learning."""
 
 import hashlib
 import json
@@ -15,12 +15,14 @@ from app.ai.activity_collector import (
 )
 from app.db.models import (
     AIActivityLogModel,
-    AILearningGoalModel,
     AIPlanningStateModel,
     ProjectModel,
     TaskModel,
 )
+from app.integrations.clickup_docs import get_doc_excerpt_for_project
 from app.schemas.common import Priority, TaskSource, ensure_utc
+from app.services.habits import HabitCandidate, select_habit_candidates
+from app.services.learning import LearningCandidate, select_learning_candidates
 
 
 def _effective_date(task: TaskModel, tz: ZoneInfo) -> date | None:
@@ -46,36 +48,31 @@ def _status_sort_rank(status_label: str | None) -> int:
     return 2
 
 
-def _days_since(date_str: str | None, reference_date: date) -> int | None:
-    if not date_str:
-        return None
-    try:
-        d = date.fromisoformat(date_str[:10])
-    except ValueError:
-        return None
-    return max(0, (reference_date - d).days)
-
-
 @dataclass
-class GoalSnapshot:
-    id: str
-    name: str
-    current_stage: str | None
-    suggested_next_topic: str | None
-    last_activity_date: str | None
-    days_since_activity: int | None
-    accepted_count: int = 0
-    dismissed_count: int = 0
+class ProjectDocContext:
+    doc_id: str
+    doc_name: str
+    project_name: str
+    excerpt: str
 
 
 @dataclass
 class PlanningContext:
     plan_date: str
     timezone: str
+
+    # Independent Pool 1: Tasks & Projects (+ relevant ClickUp Docs ONLY)
     mandatory_tasks: list[TaskModel] = field(default_factory=list)
     candidate_tasks: list[TaskModel] = field(default_factory=list)
-    goals: list[GoalSnapshot] = field(default_factory=list)
+    project_docs: dict[str, ProjectDocContext] = field(default_factory=dict)  # project_external_id -> doc
     recent_activities: list[AIActivityLogModel] = field(default_factory=list)
+
+    # Independent Pool 2: Habits (weekly targets & recorded sessions)
+    habit_candidates: list[HabitCandidate] = field(default_factory=list)
+
+    # Independent Pool 3: Learning (manual roadmaps, prerequisites & recorded study sessions)
+    learning_candidates: list[LearningCandidate] = field(default_factory=list)
+
     memory_summary: str | None = None
     accepted_counts: dict[str, int] = field(default_factory=dict)
     dismissed_counts: dict[str, int] = field(default_factory=dict)
@@ -91,23 +88,59 @@ class PlanningContext:
         return {t.id for t in self.mandatory_tasks}
 
     @property
-    def valid_goal_ids(self) -> set[str]:
-        return {g.id for g in self.goals}
+    def valid_habit_ids(self) -> set[str]:
+        return {h.id for h in self.habit_candidates}
 
-    def to_compact_prompt_json(self, max_recommendations: int) -> str:
-        """Render a tiny, low-token JSON payload safe for 1B-3B quantized local models."""
+    @property
+    def valid_learning_pairs(self) -> set[tuple[str, str]]:
+        return {(c.goal_id, c.topic_id) for c in self.learning_candidates}
+
+    @property
+    def valid_learning_topic_ids(self) -> set[str]:
+        return {c.topic_id for c in self.learning_candidates}
+
+    @property
+    def learning_by_topic(self) -> dict[str, LearningCandidate]:
+        return {c.topic_id: c for c in self.learning_candidates}
+
+    @property
+    def habit_by_id(self) -> dict[str, HabitCandidate]:
+        return {h.id: h for h in self.habit_candidates}
+
+    def to_compact_prompt_json(self) -> str:
+        """Render a compact, token-budgeted JSON payload safe for 1B–3B local quantized models.
+
+        Only includes ClickUp Docs for projects represented in task_candidates.
+        """
+        task_slice = self.candidate_tasks[:6]
+        represented_project_ids = {
+            t.project_external_id for t in task_slice if t.project_external_id
+        }
+
+        # Deduplicate Docs by doc_id (a single folder Doc may cover multiple candidate lists).
+        docs_by_id: dict[str, dict[str, str]] = {}
+        for proj_id in represented_project_ids:
+            doc_ctx = self.project_docs.get(proj_id)
+            if doc_ctx and doc_ctx.doc_id not in docs_by_id:
+                docs_by_id[doc_ctx.doc_id] = {
+                    "doc": doc_ctx.doc_name[:50],
+                    "project": doc_ctx.project_name[:40],
+                    "context": doc_ctx.excerpt[:450],
+                }
+
         payload = {
             "date": self.plan_date,
-            "max_recommendations": max_recommendations,
-            "mandatory_count": len(self.mandatory_tasks),
-            "overdue_count": sum(
-                1 for t in self.mandatory_tasks if t.due_date and t.due_date < self.plan_date
-            ),
-            "mandatory_titles": [
-                {"title": t.title[:60], "due": t.due_date}
-                for t in self.mandatory_tasks[:4]
-            ],
-            "candidate_tasks": [
+            "workload": {
+                "mandatory_count": len(self.mandatory_tasks),
+                "overdue_count": sum(
+                    1 for t in self.mandatory_tasks if t.due_date and t.due_date < self.plan_date
+                ),
+                "mandatory_titles": [
+                    {"title": t.title[:50], "due": t.due_date}
+                    for t in self.mandatory_tasks[:4]
+                ],
+            },
+            "task_candidates": [
                 {
                     "id": t.id,
                     "title": t.title[:60],
@@ -118,23 +151,38 @@ class PlanningContext:
                     "priority": t.priority,
                     "due": t.due_date,
                 }
-                for t in self.candidate_tasks[:8]
+                for t in task_slice
             ],
-            "learning_goals": [
+            "project_docs": list(docs_by_id.values())[:3],
+            "habit_candidates": [
                 {
-                    "id": g.id,
-                    "name": g.name,
-                    "stage": g.current_stage,
-                    "next_topic": g.suggested_next_topic,
-                    "days_since": g.days_since_activity,
+                    "id": h.id,
+                    "name": h.name,
+                    "done_this_week": f"{h.completed_this_week}/{h.weekly_target}",
+                    "remaining": h.remaining_this_week,
+                    "pace": h.pace_status,
+                    "days_since": h.days_since_last_session,
+                    "duration_min": h.estimated_duration_minutes,
                 }
-                for g in self.goals[:6]
+                for h in self.habit_candidates[:5]
+            ],
+            "learning_candidates": [
+                {
+                    "goal_id": c.goal_id,
+                    "goal": c.goal_name,
+                    "topic_id": c.topic_id,
+                    "topic": c.topic_title,
+                    "parent": c.parent_title,
+                    "status": c.topic_status,
+                    "why_eligible": c.selection_reason,
+                    "days_since": c.days_since_last_session,
+                }
+                for c in self.learning_candidates[:5]
             ],
             "recent_activity": [
                 {"date": a.activity_date, "activity": a.activity[:50]}
-                for a in self.recent_activities[:5]
+                for a in self.recent_activities[:4]
             ],
-            "earlier_summary": (self.memory_summary or "")[:180] or None,
             "avoid_keys": sorted(self.recently_dismissed_keys)[:6],
         }
         return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
@@ -147,7 +195,7 @@ def build_planning_context(
     reference_date: date,
     memory_list_id: str | None = None,
 ) -> PlanningContext:
-    """Gather filtered, deterministic planning inputs without dumping the whole workspace."""
+    """Gather filtered, strictly separated candidate pools for Tasks, Habits, and Learning."""
     collect_completed_tasks_into_activity(session, tz)
 
     plan_date_str = reference_date.isoformat()
@@ -160,15 +208,13 @@ def build_planning_context(
         )
     ).all()
 
-    active_clickup_ids = {
-        p.external_id
-        for p in session.scalars(
-            select(ProjectModel).where(
-                ProjectModel.source == TaskSource.CLICKUP.value,
-                ProjectModel.is_active.is_(True),
-            )
+    clickup_projects = list(
+        session.scalars(
+            select(ProjectModel).where(ProjectModel.source == TaskSource.CLICKUP.value)
         ).all()
-    }
+    )
+    clickup_projects_by_ext = {p.external_id: p for p in clickup_projects}
+    active_clickup_ids = {p.external_id for p in clickup_projects if p.is_active}
 
     mandatory: list[TaskModel] = []
     candidates: list[TaskModel] = []
@@ -176,7 +222,11 @@ def build_planning_context(
 
     for task in open_tasks:
         # Extra safeguard: never include ClickUp AI memory records even if present.
-        if memory_list_id and task.source == TaskSource.CLICKUP.value and task.project_external_id == memory_list_id:
+        if (
+            memory_list_id
+            and task.source == TaskSource.CLICKUP.value
+            and task.project_external_id == memory_list_id
+        ):
             continue
 
         eff_date = _effective_date(task, tz)
@@ -190,9 +240,8 @@ def build_planning_context(
         if is_mandatory:
             mandatory.append(task)
         else:
-            is_active_proj = (
-                task.source == TaskSource.CLICKUP.value
-                and (not active_clickup_ids or task.project_external_id in active_clickup_ids)
+            is_active_proj = task.source == TaskSource.CLICKUP.value and (
+                not active_clickup_ids or task.project_external_id in active_clickup_ids
             )
             if is_active_proj or task.priority in high_prios:
                 candidates.append(task)
@@ -206,28 +255,42 @@ def build_planning_context(
             t.title.lower(),
         )
     )
+    candidate_slice = candidates[:16]
+
+    # Attach read-only ClickUp Project Docs ONLY for projects represented in candidate_tasks.
+    project_docs: dict[str, ProjectDocContext] = {}
+    for task in candidate_slice:
+        if task.source != TaskSource.CLICKUP.value or not task.project_external_id:
+            continue
+        if task.project_external_id in project_docs:
+            continue
+        proj = clickup_projects_by_ext.get(task.project_external_id)
+        doc_id, doc_name, excerpt = get_doc_excerpt_for_project(session, proj)
+        if doc_id and doc_name and excerpt:
+            project_docs[task.project_external_id] = ProjectDocContext(
+                doc_id=doc_id,
+                doc_name=doc_name,
+                project_name=proj.name if proj else (task.project_name or ""),
+                excerpt=excerpt,
+            )
 
     accepted_counts, dismissed_counts, recently_dismissed = get_feedback_profile(
         session, reference_date
     )
 
-    # Filter goals & enrich with recency and feedback profile.
-    raw_goals = session.scalars(select(AILearningGoalModel)).all()
-    goal_snapshots: list[GoalSnapshot] = []
-    for g in raw_goals:
-        skey = f"goal:{g.id}"
-        goal_snapshots.append(
-            GoalSnapshot(
-                id=g.id,
-                name=g.name,
-                current_stage=g.current_stage,
-                suggested_next_topic=g.suggested_next_topic,
-                last_activity_date=g.last_activity_date,
-                days_since_activity=_days_since(g.last_activity_date, reference_date),
-                accepted_count=accepted_counts.get(skey, 0),
-                dismissed_count=dismissed_counts.get(skey, 0),
-            )
-        )
+    # Independent Pool 2: Habits
+    habit_candidates = select_habit_candidates(
+        session,
+        reference_date,
+        recently_dismissed_keys=recently_dismissed,
+    )
+
+    # Independent Pool 3: Learning
+    learning_candidates = select_learning_candidates(
+        session,
+        reference_date,
+        recently_dismissed_keys=recently_dismissed,
+    )
 
     cutoff_14 = (reference_date - timedelta(days=14)).isoformat()
     recent_activities = list(
@@ -246,21 +309,34 @@ def build_planning_context(
         plan_date=plan_date_str,
         timezone=tz.key,
         mandatory_tasks=mandatory,
-        candidate_tasks=candidates[:16],
-        goals=goal_snapshots,
+        candidate_tasks=candidate_slice,
+        project_docs=project_docs,
         recent_activities=recent_activities,
+        habit_candidates=habit_candidates,
+        learning_candidates=learning_candidates,
         memory_summary=memory_summary,
         accepted_counts=accepted_counts,
         dismissed_counts=dismissed_counts,
         recently_dismissed_keys=recently_dismissed,
     )
 
-    # Deterministic fingerprint so identical context doesn't trigger redundant LLM runs.
+    # Change-only fingerprint covers tasks, matched Doc updates, habits, learning, and dismissals.
     fingerprint_data = {
         "date": ctx.plan_date,
         "mandatory": [t.id for t in ctx.mandatory_tasks[:10]],
-        "candidates": [t.id for t in ctx.candidate_tasks[:12]],
-        "goals": [(g.id, g.last_activity_date, g.suggested_next_topic) for g in ctx.goals],
+        "candidates": [(t.id, t.status_label, t.due_date) for t in ctx.candidate_tasks[:12]],
+        "docs": sorted(
+            (pid, d.doc_id, hashlib.sha1(d.excerpt.encode("utf-8")).hexdigest()[:8])
+            for pid, d in ctx.project_docs.items()
+        ),
+        "habits": [
+            (h.id, h.completed_this_week, h.weekly_target, h.pace_status)
+            for h in ctx.habit_candidates
+        ],
+        "learning": [
+            (c.goal_id, c.topic_id, c.topic_status, c.selection_reason, c.last_session_date)
+            for c in ctx.learning_candidates
+        ],
         "recent": [a.id for a in ctx.recent_activities[:8]],
         "dismissed": sorted(ctx.recently_dismissed_keys),
     }

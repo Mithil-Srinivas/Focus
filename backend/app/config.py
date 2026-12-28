@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     ai_plan_cooldown_seconds: int = Field(default=1800, ge=0)  # 30 min default
     ai_max_recommendations: int = Field(default=3, ge=1, le=5)
 
+    # Read-only ClickUp Project Docs cache (API v3)
+    clickup_docs_cache_ttl_seconds: int = Field(default=3600, ge=60)
+    clickup_docs_max_chars: int = Field(default=600, ge=150, le=2000)
+
     @field_validator(
         "default_todoist_project_id",
         "default_clickup_list_id",

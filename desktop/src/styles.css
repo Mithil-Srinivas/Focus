@@ -990,3 +990,244 @@ body,
 .focus-more-toggle:hover {
   color: var(--text);
 }
+
+/* Three separate expandable Focus sections (Tasks / Learning / Habits) */
+.focus-pool {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.focus-pool:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.focus-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.focus-pool-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.focus-pool-toggle:hover {
+  color: var(--text);
+}
+
+.focus-pool-count {
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.focus-pool-manage {
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.focus-pool-manage:hover {
+  color: var(--accent);
+}
+
+.focus-pool-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-empty-line {
+  font-size: 11px;
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.focus-accepted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.focus-btn.log {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  color: var(--ok-text);
+  border-color: var(--border-strong);
+}
+
+.focus-btn.log:hover {
+  background: var(--bg-hover);
+}
+
+/* Habits & Learning management overlays */
+.manage-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.manage-form-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.manage-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.manage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+
+.manage-item.paused {
+  opacity: 0.6;
+}
+
+.manage-item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.manage-item-main.as-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.manage-item-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.manage-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.manage-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pace-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+.pace-badge.due_today,
+.pace-badge.behind {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+}
+
+.pace-badge.completed_week {
+  color: var(--ok-text);
+}
+
+.topic-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  margin-bottom: 4px;
+}
+
+.topic-status-chip {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.topic-status-chip.in_progress {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.topic-status-chip.completed {
+  color: var(--ok-text);
+}
+
+.topic-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 11.5px;
+}
+
+.topic-done {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.topic-prereq-warn {
+  font-size: 9.5px;
+  color: var(--warn-text);
+}

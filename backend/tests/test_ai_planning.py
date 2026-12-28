@@ -100,6 +100,8 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
     settings = Settings(
         focus_admin_token=ADMIN_TOKEN,
         database_url="sqlite:///:memory:",
+        clickup_api_token="",
+        clickup_ai_memory_list_id="",
         sync_interval_seconds=0,
         ai_plan_cooldown_seconds=0,
         ai_max_recommendations=3,
@@ -112,6 +114,8 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
     )
     with TestClient(app) as client:
         headers = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
+        from app.db.models import HabitModel, LearningGoalModel, LearningTopicModel
+
         with app.state.session_factory() as session:
             real_task = TaskModel(
                 source="clickup",
@@ -130,26 +134,27 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
                 priority="urgent",
                 priority_rank=4,
             )
-            goal = AILearningGoalModel(
-                id="goal-compilers",
-                name="Compiler Design",
-                current_stage="IR",
-                suggested_next_topic="SSA form",
-                last_activity_date=(datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat(),
-            )
-            session.add_all([real_task, mandatory_task, goal])
+            habit = HabitModel(name="Guitar", weekly_target=3, estimated_duration_minutes=20)
+            goal = LearningGoalModel(name="Compiler Design")
+            session.add_all([real_task, mandatory_task, habit, goal])
+            session.flush()
+            topic = LearningTopicModel(goal_id=goal.id, title="SSA Form", status="in_progress")
+            session.add(topic)
             session.commit()
             real_task_id = real_task.id
             mandatory_id = mandatory_task.id
+            habit_id = habit.id
+            goal_id = goal.id
+            topic_id = topic.id
 
         # GET /plan never invokes the LLM.
         cached = client.get("/api/v1/planning/plan", headers=headers).json()
         assert llm.calls == 0
         assert [t["id"] for t in cached["mandatory_tasks"]] == [mandatory_id]
 
-        # Mix valid & invalid LLM suggestions; validator must keep ONLY valid ones.
+        # Mix valid & invalid LLM suggestions across all 3 separate sections.
         llm._response = {
-            "recommendations": [
+            "tasks": [
                 {
                     "recommendation_type": "project_task",
                     "title": "Hallucinated task",
@@ -165,28 +170,46 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
                     "priority": "high",
                 },
                 {
-                    "recommendation_type": "learning",
-                    "title": "Fake goal",
-                    "reason": "Unestablished goal.",
-                    "associated_learning_goal_id": "fake-goal",
-                    "priority": "medium",
-                },
-                {
-                    "recommendation_type": "continuity",
-                    "title": "Continue Compiler Design",
-                    "reason": "Build on yesterday's IR study with SSA.",
-                    "associated_learning_goal_id": "goal-compilers",
-                    "priority": "medium",
-                    "estimated_effort": "45m",
-                },
-                {
                     "recommendation_type": "project_task",
                     "title": "Work on Bilinear interpolation",
                     "reason": "Active feature in CUDA Sim.",
                     "associated_task_id": real_task_id,
                     "priority": "high",
                 },
-            ]
+            ],
+            "habits": [
+                {
+                    "title": "Fake habit",
+                    "reason": "Not configured.",
+                    "associated_habit_id": "fake-habit",
+                    "priority": "medium",
+                },
+                {
+                    "title": "Guitar session",
+                    "reason": "0/3 sessions completed this week.",
+                    "associated_habit_id": habit_id,
+                    "priority": "medium",
+                },
+            ],
+            "learning": [
+                {
+                    "recommendation_type": "learning",
+                    "title": "Hallucinated topic",
+                    "reason": "Not in roadmap.",
+                    "associated_learning_goal_id": goal_id,
+                    "associated_learning_topic_id": "fake-topic",
+                    "priority": "medium",
+                },
+                {
+                    "recommendation_type": "continuity",
+                    "title": "SSA Form",
+                    "reason": "Continue your in-progress Compiler Design topic.",
+                    "associated_learning_goal_id": goal_id,
+                    "associated_learning_topic_id": topic_id,
+                    "priority": "medium",
+                    "estimated_effort": "45m",
+                },
+            ],
         }
         refreshed = client.post(
             "/api/v1/planning/refresh?sync_wait=true",
@@ -196,14 +219,26 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
         assert refreshed.status_code == 200
         plan = refreshed.json()
         assert plan["source"] == "llm"
-        assert plan["primary_recommendation"]["title"] == "Continue Compiler Design"
-        assert len(plan["secondary_recommendations"]) == 1
-        assert plan["secondary_recommendations"][0]["associated_task_id"] == real_task_id
+        assert plan["tasks_section"]["primary"]["associated_task_id"] == real_task_id
+        assert plan["habits_section"]["primary"]["associated_habit_id"] == habit_id
+        assert plan["learning_section"]["primary"]["associated_learning_topic_id"] == topic_id
 
-        # Dismiss primary with simple "no" — must NOT modify external tasks.
-        rec_id = plan["primary_recommendation"]["id"]
+        # Feedback "yes" on habit MUST NOT record a session or mark anything complete!
+        habit_rec_id = plan["habits_section"]["primary"]["id"]
+        fb_yes = client.post(
+            f"/api/v1/planning/recommendations/{habit_rec_id}/feedback",
+            json={"decision": "yes"},
+            headers=headers,
+        )
+        assert fb_yes.status_code == 200
+        assert fb_yes.json()["status"] == "accepted"
+        habit_after = client.get(f"/api/v1/habits/{habit_id}", headers=headers).json()
+        assert habit_after["stats"]["completed_this_week"] == 0
+
+        # Dismiss learning with simple "no" — must NOT modify tasks, goals, or topics.
+        learning_rec_id = plan["learning_section"]["primary"]["id"]
         fb = client.post(
-            f"/api/v1/planning/recommendations/{rec_id}/feedback",
+            f"/api/v1/planning/recommendations/{learning_rec_id}/feedback",
             json={"decision": "no"},
             headers=headers,
         )
@@ -212,13 +247,13 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
         assert fake_clickup.complete_calls == []
         assert fake_todoist.complete_calls == []
 
-        # Next refresh suppresses the dismissed goal recommendation.
+        # Next refresh suppresses the dismissed learning topic.
         plan2 = client.post(
             "/api/v1/planning/refresh?sync_wait=true",
             json={"force": True},
             headers=headers,
         ).json()
-        assert plan2["primary_recommendation"]["associated_task_id"] == real_task_id
+        assert plan2["learning_section"]["primary"] is None
 
 
 def test_deterministic_fallback_when_llm_unavailable(
@@ -229,6 +264,8 @@ def test_deterministic_fallback_when_llm_unavailable(
     settings = Settings(
         focus_admin_token=ADMIN_TOKEN,
         database_url="sqlite:///:memory:",
+        clickup_api_token="",
+        clickup_ai_memory_list_id="",
         sync_interval_seconds=0,
         ai_plan_cooldown_seconds=0,
     )
@@ -433,9 +470,9 @@ def test_context_includes_status_tags_and_ranks_in_progress_over_future(
                 reference_date=date(2026, 12, 28),
             )
             assert [t.external_id for t in ctx.candidate_tasks] == ["p1", "t1", "f1"]
-            payload = json.loads(ctx.to_compact_prompt_json(3))
-            assert payload["candidate_tasks"][0]["status"] == "In Progress"
-            assert payload["candidate_tasks"][0]["tags"] == ["graphics"]
+            payload = json.loads(ctx.to_compact_prompt_json())
+            assert payload["task_candidates"][0]["status"] == "In Progress"
+            assert payload["task_candidates"][0]["tags"] == ["graphics"]
 
 
 def test_change_only_refresh_skips_llm_when_context_unchanged(
@@ -444,21 +481,13 @@ def test_change_only_refresh_skips_llm_when_context_unchanged(
 ) -> None:
     llm = FakeLLMProvider(
         configured=True,
-        response={
-            "recommendations": [
-                {
-                    "recommendation_type": "continuity",
-                    "title": "Continue Compiler Design",
-                    "reason": "Keep momentum.",
-                    "associated_learning_goal_id": "g1",
-                    "priority": "medium",
-                }
-            ]
-        },
+        response={"tasks": [], "habits": [], "learning": []},
     )
     settings = Settings(
         focus_admin_token=ADMIN_TOKEN,
         database_url="sqlite:///:memory:",
+        clickup_api_token="",
+        clickup_ai_memory_list_id="",
         sync_interval_seconds=0,
         ai_plan_cooldown_seconds=0,  # Even with 0 cooldown, unchanged context must skip LLM!
     )
@@ -471,7 +500,14 @@ def test_change_only_refresh_skips_llm_when_context_unchanged(
     with TestClient(app) as client:
         headers = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
         with app.state.session_factory() as session:
-            session.add(AILearningGoalModel(id="g1", name="Compiler Design"))
+            session.add(
+                TaskModel(
+                    source="clickup",
+                    external_id="init-1",
+                    title="Initial task",
+                    status_label="To Do",
+                )
+            )
             session.commit()
 
         client.post("/api/v1/planning/refresh?sync_wait=true", json={"force": False}, headers=headers)

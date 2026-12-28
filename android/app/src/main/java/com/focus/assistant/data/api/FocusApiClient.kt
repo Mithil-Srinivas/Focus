@@ -5,6 +5,8 @@ import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.DashboardResponseDto
 import com.focus.assistant.data.model.ErrorEnvelopeDto
 import com.focus.assistant.data.model.FeedbackRequestDto
+import com.focus.assistant.data.model.HabitSessionRequestDto
+import com.focus.assistant.data.model.LearningSessionRequestDto
 import com.focus.assistant.data.model.RecommendationDto
 import com.focus.assistant.data.model.RefreshPlanRequestDto
 import com.focus.assistant.data.model.SyncTriggerRequestDto
@@ -165,6 +167,37 @@ class FocusApiClient(
             baseUrl = baseUrl,
             token = token,
             path = "/api/v1/planning/recommendations/$encoded/feedback",
+            method = "POST",
+            bodyJson = payload,
+        )
+    }
+
+    suspend fun logHabitSession(baseUrl: String, token: String, habitId: String) {
+        val tz = URLEncoder.encode(ZoneId.systemDefault().id, StandardCharsets.UTF_8.name())
+        val encoded = URLEncoder.encode(habitId, StandardCharsets.UTF_8.name())
+        val payload = json.encodeToString(HabitSessionRequestDto())
+        execute<kotlinx.serialization.json.JsonObject>(
+            baseUrl = baseUrl,
+            token = token,
+            path = "/api/v1/habits/$encoded/sessions?tz=$tz",
+            method = "POST",
+            bodyJson = payload,
+        )
+    }
+
+    suspend fun logLearningSession(
+        baseUrl: String,
+        token: String,
+        goalId: String,
+        topicId: String?,
+    ) {
+        val tz = URLEncoder.encode(ZoneId.systemDefault().id, StandardCharsets.UTF_8.name())
+        val encoded = URLEncoder.encode(goalId, StandardCharsets.UTF_8.name())
+        val payload = json.encodeToString(LearningSessionRequestDto(topicId = topicId))
+        execute<kotlinx.serialization.json.JsonObject>(
+            baseUrl = baseUrl,
+            token = token,
+            path = "/api/v1/learning/goals/$encoded/sessions?tz=$tz",
             method = "POST",
             bodyJson = payload,
         )

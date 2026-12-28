@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.focus.assistant.FocusApplication
 import com.focus.assistant.data.model.WidgetView
 import com.focus.assistant.data.repo.ActionOutcome
@@ -19,6 +21,52 @@ object WidgetParamKeys {
     val ViewKey = ActionParameters.Key<String>("view_key")
     val RecId = ActionParameters.Key<String>("rec_id")
     val RecDecision = ActionParameters.Key<String>("rec_decision")
+    val HabitId = ActionParameters.Key<String>("habit_id")
+    val GoalId = ActionParameters.Key<String>("goal_id")
+    val TopicId = ActionParameters.Key<String>("topic_id")
+    val FocusSection = ActionParameters.Key<String>("focus_section")
+}
+
+class LogHabitSessionAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val habitId = parameters[WidgetParamKeys.HabitId] ?: return
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.repository.logHabitSession(habitId)
+    }
+}
+
+class LogLearningSessionAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val goalId = parameters[WidgetParamKeys.GoalId] ?: return
+        val topicId = parameters[WidgetParamKeys.TopicId]?.takeIf { it.isNotBlank() }
+        val app = context.applicationContext as? FocusApplication ?: return
+        app.repository.logLearningSession(goalId, topicId)
+    }
+}
+
+class ToggleFocusSectionAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        val section = parameters[WidgetParamKeys.FocusSection] ?: return
+        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+            prefs.toMutablePreferences().apply {
+                val key = focusSectionExpandedKey(section)
+                this[key] = !(this[key] ?: false)
+            }
+        }
+        FocusGlanceWidget().update(context, glanceId)
+    }
 }
 
 class RecommendationFeedbackAction : ActionCallback {

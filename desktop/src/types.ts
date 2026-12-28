@@ -125,9 +125,12 @@ export interface CachedDashboard {
   cachedAt: string;
 }
 
+export type RecommendationSection = "tasks" | "habits" | "learning";
+
 export type RecommendationType =
   | "continuity"
   | "project_task"
+  | "habit"
   | "learning"
   | "variety"
   | "workload_reduction";
@@ -135,19 +138,34 @@ export type RecommendationType =
 export interface Recommendation {
   id: string;
   plan_date: string;
+  section: RecommendationSection;
   recommendation_type: RecommendationType;
   title: string;
   reason: string;
   associated_task_id: string | null;
   associated_task_url: string | null;
   associated_task_source: TaskSource | null;
+  associated_habit_id: string | null;
+  associated_habit_name: string | null;
   associated_learning_goal_id: string | null;
   associated_learning_goal_name: string | null;
+  associated_learning_topic_id: string | null;
+  associated_learning_topic_title: string | null;
+  project_doc_used: string | null;
   priority: "high" | "medium" | "low";
   estimated_effort: string | null;
   origin: "llm" | "deterministic";
   rank_order: number;
   status: "pending" | "accepted" | "dismissed" | "completed";
+}
+
+export interface RecommendationSectionData {
+  section: RecommendationSection;
+  primary: Recommendation | null;
+  alternatives: Recommendation[];
+  accepted: Recommendation[];
+  source: "llm" | "deterministic" | null;
+  empty_reason: string | null;
 }
 
 export interface DailyPlanResponse {
@@ -159,7 +177,109 @@ export interface DailyPlanResponse {
   generated_at: string | null;
   last_error: string | null;
   mandatory_tasks: Task[];
+  tasks_section?: RecommendationSectionData;
+  habits_section?: RecommendationSectionData;
+  learning_section?: RecommendationSectionData;
   primary_recommendation: Recommendation | null;
   secondary_recommendations: Recommendation[];
   accepted_today: Recommendation[];
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated Habits System
+// ---------------------------------------------------------------------------
+
+export interface HabitStats {
+  week_start: string;
+  week_end: string;
+  completed_this_week: number;
+  remaining_this_week: number;
+  completed_today: boolean;
+  last_session_date: string | null;
+  days_since_last_session: number | null;
+  pace_status: "completed_week" | "on_track" | "behind" | "due_today" | "paused";
+  total_sessions: number;
+}
+
+export interface Habit {
+  id: string;
+  name: string;
+  description: string | null;
+  weekly_target: number;
+  estimated_duration_minutes: number | null;
+  is_active: boolean;
+  notes: string | null;
+  stats: HabitStats;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HabitSession {
+  id: string;
+  habit_id: string;
+  session_date: string;
+  occurred_at: string;
+  duration_minutes: number | null;
+  notes: string | null;
+  created_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated Learning System
+// ---------------------------------------------------------------------------
+
+export type TopicStatus = "not_started" | "in_progress" | "completed";
+
+export interface LearningTopicNode {
+  id: string;
+  goal_id: string;
+  parent_topic_id: string | null;
+  title: string;
+  description: string | null;
+  status: TopicStatus;
+  sort_order: number;
+  prerequisite_ids: string[];
+  prerequisites_met: boolean;
+  is_leaf: boolean;
+  notes: string | null;
+  children: LearningTopicNode[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LearningGoalSummary {
+  id: string;
+  name: string;
+  description: string | null;
+  is_active: boolean;
+  notes: string | null;
+  sort_order: number;
+  total_topics: number;
+  completed_topics: number;
+  in_progress_topics: number;
+  percent_complete: number;
+  last_session_date: string | null;
+  days_since_last_session: number | null;
+  last_topic_id: string | null;
+  last_topic_title: string | null;
+  next_eligible_topic_id: string | null;
+  next_eligible_topic_title: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LearningGoalDetail extends LearningGoalSummary {
+  topics: LearningTopicNode[];
+}
+
+export interface LearningSession {
+  id: string;
+  goal_id: string;
+  topic_id: string | null;
+  topic_title: string | null;
+  session_date: string;
+  occurred_at: string;
+  duration_minutes: number | null;
+  notes: string | null;
+  created_at: string;
 }

@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.focus.assistant.FocusApplication
 import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.RecommendationDto
+import com.focus.assistant.data.model.RecommendationSectionDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
 import com.focus.assistant.data.model.WidgetView
@@ -171,6 +172,34 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onLogHabitSession = { habitId ->
+                        scope.launch {
+                            val outcome = app.repository.logHabitSession(habitId)
+                            dailyPlan = app.repository.getCachedPlan()
+                            val msg = when (outcome) {
+                                is ActionOutcome.Success -> outcome.message
+                                is ActionOutcome.Error -> outcome.message
+                                else -> null
+                            }
+                            if (!msg.isNullOrBlank()) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onLogLearningSession = { goalId, topicId ->
+                        scope.launch {
+                            val outcome = app.repository.logLearningSession(goalId, topicId)
+                            dailyPlan = app.repository.getCachedPlan()
+                            val msg = when (outcome) {
+                                is ActionOutcome.Success -> outcome.message
+                                is ActionOutcome.Error -> outcome.message
+                                else -> null
+                            }
+                            if (!msg.isNullOrBlank()) {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onOpenSettings = { showSettings = true },
                     onQuickCapture = {
                         startActivity(Intent(this, QuickCaptureActivity::class.java))
@@ -235,6 +264,8 @@ private fun MainScreen(
     onSelectView: (WidgetView) -> Unit,
     onRefresh: () -> Unit,
     onRecommendationFeedback: (String, String) -> Unit,
+    onLogHabitSession: (String) -> Unit,
+    onLogLearningSession: (String, String?) -> Unit,
     onOpenSettings: () -> Unit,
     onQuickCapture: () -> Unit,
     onComplete: (TaskDto) -> Unit,
@@ -371,60 +402,119 @@ private fun MainScreen(
                             item { Spacer(Modifier.height(6.dp)) }
                         }
 
-                        val allPending = buildList {
-                            dailyPlan?.primaryRecommendation?.let { add(it) }
-                            dailyPlan?.secondaryRecommendations?.let { addAll(it) }
-                        }
-                        item {
-                            val label = if (dailyPlan?.source == "llm") "Then Consider · Local AI" else "Then Consider"
-                            SectionHeader(label, allPending.size, FocusMuted)
-                        }
-                        if (allPending.isEmpty()) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = FocusSurface,
-                                    modifier = Modifier.fillMaxWidth().clickable { onRefresh() },
+                        val tasksSec = dailyPlan?.tasksSection ?: RecommendationSectionDto(
+                            section = "tasks",
+                            primary = dailyPlan?.primaryRecommendation,
+                            alternatives = dailyPlan?.secondaryRecommendations.orEmpty(),
+                            accepted = dailyPlan?.acceptedToday.orEmpty(),
+                        )
+                        val learningSec = dailyPlan?.learningSection ?: RecommendationSectionDto(section = "learning")
+                        val habitsSec = dailyPlan?.habitsSection ?: RecommendationSectionDto(section = "habits")
+
+                        val pools = listOf(
+                            Triple("tasks", "Tasks", tasksSec),
+                            Triple("learning", "Learning", learningSec),
+                            Triple("habits", "Habits", habitsSec),
+                        )
+
+                        items(pools, key = { "pool:${it.first}" }) { (_, label, sec) ->
+                            var expanded by remember(sec.section) { mutableStateOf(false) }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expanded = !expanded }
+                                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
+                                    val chevron = if (expanded) "▾" else "▸"
+                                    val extra = if (sec.alternatives.isNotEmpty()) " (+${sec.alternatives.size})" else ""
                                     Text(
-                                        text = "No optional suggestion — tap to refresh.",
+                                        "$chevron ${label.uppercase()}$extra",
                                         color = FocusMuted,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(14.dp),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
                                     )
+                                    if (sec.source == "llm") {
+                                        Text("AI", color = FocusAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
-                            }
-                        } else {
-                            items(allPending, key = { it.id }) { rec ->
-                                RecommendationCard(
-                                    rec = rec,
-                                    onFeedback = onRecommendationFeedback,
-                                    onOpenUrl = { url ->
-                                        if (!url.isNullOrBlank()) {
-                                            runCatching { onOpenTask(TaskDto(id = "", source = rec.associatedTaskSource ?: "clickup", externalId = "", title = rec.title, externalUrl = url, lastSyncedAt = "", updatedAt = "", version = 1)) }
+
+                                if (sec.primary != null) {
+                                    val shown = if (expanded) listOf(sec.primary) + sec.alternatives else listOf(sec.primary)
+                                    shown.forEach { rec ->
+                                        RecommendationCard(
+                                            rec = rec,
+                                            onFeedback = onRecommendationFeedback,
+                                            onLogHabit = onLogHabitSession,
+                                            onLogLearning = onLogLearningSession,
+                                            onOpenUrl = { url ->
+                                                if (!url.isNullOrBlank()) {
+                                                    runCatching {
+                                                        onOpenTask(
+                                                            TaskDto(
+                                                                id = "",
+                                                                source = rec.associatedTaskSource ?: "clickup",
+                                                                externalId = "",
+                                                                title = rec.title,
+                                                                externalUrl = url,
+                                                                lastSyncedAt = "",
+                                                                updatedAt = "",
+                                                                version = 1,
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                } else if (sec.accepted.isNotEmpty()) {
+                                    sec.accepted.forEach { rec ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = FocusSurfaceAlt,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "✓ ${rec.title}",
+                                                    color = FocusText,
+                                                    fontSize = 13.sp,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
+                                                val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
+                                                if (rec.section == "habits" && habitId != null) {
+                                                    TextButton(onClick = { onLogHabitSession(habitId) }) {
+                                                        Text("Log")
+                                                    }
+                                                } else if (rec.section == "learning" && goalId != null) {
+                                                    TextButton(onClick = { onLogLearningSession(goalId, rec.associatedLearningTopicId) }) {
+                                                        Text("Log")
+                                                    }
+                                                }
+                                            }
                                         }
-                                    },
-                                )
-                            }
-                        }
-                        val accepted = dailyPlan?.acceptedToday.orEmpty()
-                        if (accepted.isNotEmpty()) {
-                            item { Spacer(Modifier.height(6.dp)) }
-                            item { SectionHeader("Selected Today", accepted.size, FocusMuted) }
-                            items(accepted, key = { "acc:${it.id}" }) { rec ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = FocusSurfaceAlt,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = "✓ ${rec.title}",
-                                        color = FocusText,
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
+                                    }
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = FocusSurface,
+                                        modifier = Modifier.fillMaxWidth().clickable { onRefresh() },
+                                    ) {
+                                        Text(
+                                            text = sec.emptyReason ?: "No suggestion right now.",
+                                            color = FocusMuted,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    }
                                 }
                             }
+                            Spacer(Modifier.height(4.dp))
                         }
                     }
 
@@ -507,6 +597,8 @@ private fun MainScreen(
 private fun RecommendationCard(
     rec: RecommendationDto,
     onFeedback: (String, String) -> Unit,
+    onLogHabit: (String) -> Unit,
+    onLogLearning: (String, String?) -> Unit,
     onOpenUrl: (String?) -> Unit,
 ) {
     Surface(
@@ -520,9 +612,13 @@ private fun RecommendationCard(
             Text(rec.title, color = FocusText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(rec.reason, color = FocusMuted, fontSize = 12.5.sp)
+            val goalName = rec.associatedLearningGoalName
+            val docUsed = rec.projectDocUsed
+            val effort = rec.estimatedEffort
             val meta = buildList {
-                if (!rec.associatedLearningGoalName.isNullOrBlank()) add(rec.associatedLearningGoalName)
-                if (!rec.estimatedEffort.isNullOrBlank()) add(rec.estimatedEffort)
+                if (!goalName.isNullOrBlank()) add(goalName)
+                if (!docUsed.isNullOrBlank()) add("Doc: $docUsed")
+                if (!effort.isNullOrBlank()) add(effort)
             }.joinToString(" · ")
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
@@ -530,6 +626,17 @@ private fun RecommendationCard(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
+                val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
+                if (rec.section == "habits" && habitId != null) {
+                    TextButton(onClick = { onLogHabit(habitId) }) {
+                        Text("Log", color = FocusText)
+                    }
+                } else if (rec.section == "learning" && goalId != null) {
+                    TextButton(onClick = { onLogLearning(goalId, rec.associatedLearningTopicId) }) {
+                        Text("Log", color = FocusText)
+                    }
+                }
                 Button(onClick = { onFeedback(rec.id, "yes") }) {
                     Text("Yes")
                 }

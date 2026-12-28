@@ -2,8 +2,8 @@
 
 ## Current Status
 
-- **Active milestone:** Phase 5 (Lightweight Local AI Planning Engine) — implemented in `backend/app/ai/`, `desktop/`, and `android/`.
-- **Next milestone:** Phase 6 (Future expansion, optional) — or deploy `llama.cpp` server on your local host and configure `LLM_BASE_URL` + `CLICKUP_AI_MEMORY_LIST_ID`.
+- **Active milestone:** Phase 5 extension (Read-only ClickUp Project Docs, separate Habits system, manual Learning roadmaps, and 3-pool Focus UI) — implemented across backend, desktop, and Android.
+- **Next milestone:** Phase 6 (Future expansion, optional) — or deploy/rebuild on your server PC, Windows desktop, and GitHub Actions Android APK.
 
 ## Phases
 
@@ -51,6 +51,13 @@
 - Deterministic filtering + mandatory obligations + strict validation gate rejecting hallucinated task/goal IDs, mandatory duplicates, and recently dismissed suggestions.
 - Automatic deterministic fallback (including `workload_reduction`) when the LLM is unconfigured or offline.
 - Simple **Yes/No** `Today's Focus` integration in both the Windows desktop widget and the **`Focus` tab** of the single Android Niagara widget.
+
+### Phase 5b — ClickUp Project Docs, Habits & Learning Systems (Completed)
+- **Read-only ClickUp Project Docs (API v3)**: `backend/app/integrations/clickup_docs.py` retrieves existing project/folder Docs, associates them via `LIST → FOLDER → SPACE`, caches with TTL (`CLICKUP_DOCS_CACHE_TTL_SECONDS`), extracts compact high-signal excerpts (`CLICKUP_DOCS_MAX_CHARS`), and passes only matched project Docs to the LLM.
+- **Dedicated Habits system**: separate `habits` and `habit_sessions` tables, Mon–Sun weekly targets with zero missed-week backlog, explicit session logging (only source of completion counts), pause/resume, and independent candidate selection.
+- **Dedicated Learning system**: separate `learning_goals`, `learning_topics` (nested parent/child + manual ordering + prerequisites with cycle rejection), and `learning_sessions` tables. AI never invents topics, restructures roadmaps, or modifies progress.
+- **Three independent recommendation pools**: `tasks_section`, `learning_section`, `habits_section` with per-section validation and deterministic fallback.
+- **Widget UI (Windows + Android/Niagara)**: `Today's Focus` displays three separate expandable sections (`Tasks`, `Learning`, `Habits`), showing 1 recommendation per section when collapsed, with `Yes`/`No` feedback and explicit `Log` session actions. Rollback checkpoint tag: `checkpoint-pre-habits-learning`.
 
 ### Phase 6 — Future expansion (Not started)
 - Additional integrations, calendar sync, richer project knowledge, workload analysis.

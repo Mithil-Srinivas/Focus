@@ -247,6 +247,42 @@ class FocusRepository(
         }
     }
 
+    suspend fun logHabitSession(habitId: String): ActionOutcome {
+        val settings = preferences.current()
+        if (!settings.isConfigured) {
+            return ActionOutcome.Error("Configure server URL & token first.")
+        }
+        return try {
+            api.logHabitSession(settings.apiBaseUrl, settings.bearerToken, habitId)
+            runCatching {
+                val plan = api.getDailyPlan(settings.apiBaseUrl, settings.bearerToken)
+                preferences.update(cachedPlanJson = json.encodeToString(plan))
+            }
+            FocusGlanceWidget.updateAllWidgets(context)
+            ActionOutcome.Success("Habit session logged")
+        } catch (e: FocusApiException) {
+            ActionOutcome.Error(e.message)
+        }
+    }
+
+    suspend fun logLearningSession(goalId: String, topicId: String?): ActionOutcome {
+        val settings = preferences.current()
+        if (!settings.isConfigured) {
+            return ActionOutcome.Error("Configure server URL & token first.")
+        }
+        return try {
+            api.logLearningSession(settings.apiBaseUrl, settings.bearerToken, goalId, topicId)
+            runCatching {
+                val plan = api.getDailyPlan(settings.apiBaseUrl, settings.bearerToken)
+                preferences.update(cachedPlanJson = json.encodeToString(plan))
+            }
+            FocusGlanceWidget.updateAllWidgets(context)
+            ActionOutcome.Success("Study session logged")
+        } catch (e: FocusApiException) {
+            ActionOutcome.Error(e.message)
+        }
+    }
+
     private suspend fun optimisticallyRemoveTask(taskId: String) {
         val row = db.dashboardCacheDao().get() ?: return
         val current = runCatching {

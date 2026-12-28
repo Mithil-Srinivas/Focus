@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     JSON,
@@ -90,6 +91,11 @@ class ProjectModel(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     parent_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     external_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+
+    # External hierarchy IDs (used to match read-only ClickUp Project Docs to folders/lists/spaces).
+    workspace_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    space_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    folder_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     # Cached platform status metadata (used notably by ClickUp completion/reopen).
     default_open_status: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -230,11 +236,14 @@ class AIRecommendationModel(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     plan_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD in user tz
+    section: Mapped[str] = mapped_column(String(24), nullable=False, default="tasks")  # tasks | habits | learning
     recommendation_type: Mapped[str] = mapped_column(String(48), nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     associated_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    associated_habit_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     associated_learning_goal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    associated_learning_topic_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
     estimated_effort: Mapped[str | None] = mapped_column(String(64), nullable=True)
     origin: Mapped[str] = mapped_column(String(24), nullable=False, default="deterministic")  # llm | deterministic
@@ -262,3 +271,159 @@ class AIPlanningStateModel(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_memory_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     memory_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Read-Only ClickUp Project Docs Cache (API v3)
+# ---------------------------------------------------------------------------
+
+
+class ClickUpDocCacheModel(Base):
+    """Cached read-only ClickUp Doc excerpts associated with folders/lists/spaces."""
+
+    __tablename__ = "clickup_docs_cache"
+    __table_args__ = (
+        Index("ix_clickup_docs_parent", "parent_type", "parent_id"),
+    )
+
+    doc_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    parent_type: Mapped[str] = mapped_column(String(32), nullable=False)  # FOLDER | LIST | SPACE | WORKSPACE
+    parent_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_raw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    content_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    date_updated_ms: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Dedicated Habits System (kept strictly separate from Learning & Tasks)
+# ---------------------------------------------------------------------------
+
+
+class HabitModel(Base):
+    """Configurable recurring personal activity with weekly target."""
+
+    __tablename__ = "habits"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    weekly_target: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    estimated_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class HabitSessionModel(Base):
+    """Explicitly recorded habit session (the ONLY source of completion/weekly counts)."""
+
+    __tablename__ = "habit_sessions"
+    __table_args__ = (
+        Index("ix_habit_sessions_habit_date", "habit_id", "session_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    habit_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("habits.id", ondelete="CASCADE"), nullable=False
+    )
+    session_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD in user tz
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dedicated Learning System (goals, nested roadmap topics, prerequisites, sessions)
+# ---------------------------------------------------------------------------
+
+
+class LearningGoalModel(Base):
+    """Long-term manually managed learning subject/skill."""
+
+    __tablename__ = "learning_goals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class LearningTopicModel(Base):
+    """Ordered roadmap topic or nested subtopic with manual prerequisites & status."""
+
+    __tablename__ = "learning_topics"
+    __table_args__ = (
+        Index("ix_learning_topics_goal_order", "goal_id", "sort_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    goal_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("learning_goals.id", ondelete="CASCADE"), nullable=False
+    )
+    parent_topic_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("learning_topics.id", ondelete="CASCADE"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_started"
+    )  # not_started | in_progress | completed
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prerequisite_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class LearningSessionModel(Base):
+    """Explicitly recorded study session tied to a learning goal and optional topic."""
+
+    __tablename__ = "learning_sessions"
+    __table_args__ = (
+        Index("ix_learning_sessions_goal_date", "goal_id", "session_date"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    goal_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("learning_goals.id", ondelete="CASCADE"), nullable=False
+    )
+    topic_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("learning_topics.id", ondelete="SET NULL"), nullable=True
+    )
+    session_date: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD in user tz
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )

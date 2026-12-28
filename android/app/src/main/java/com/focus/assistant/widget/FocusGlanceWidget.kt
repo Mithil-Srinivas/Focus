@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
@@ -52,6 +53,7 @@ import com.focus.assistant.R
 import com.focus.assistant.data.model.DailyPlanResponseDto
 import com.focus.assistant.data.model.DashboardResponseDto
 import com.focus.assistant.data.model.RecommendationDto
+import com.focus.assistant.data.model.RecommendationSectionDto
 import com.focus.assistant.data.model.TaskDto
 import com.focus.assistant.data.model.WidgetStyle
 import com.focus.assistant.data.model.WidgetView
@@ -67,6 +69,9 @@ import java.time.temporal.ChronoUnit
 private val STATE_REV_KEY = longPreferencesKey("state_rev")
 private val STATE_STYLE_KEY = stringPreferencesKey("state_style")
 private val STATE_VIEW_KEY = stringPreferencesKey("state_view")
+
+internal fun focusSectionExpandedKey(section: String) =
+    booleanPreferencesKey("focus_exp_$section")
 
 /**
  * Niagara-Launcher-first Jetpack Glance widget:
@@ -109,6 +114,12 @@ class FocusGlanceWidget : GlanceAppWidget() {
                 runCatching { json.decodeFromString<DailyPlanResponseDto>(raw) }.getOrNull()
             }
 
+            val expandedSections = setOfNotNull(
+                if (glancePrefs[focusSectionExpandedKey("tasks")] == true) "tasks" else null,
+                if (glancePrefs[focusSectionExpandedKey("learning")] == true) "learning" else null,
+                if (glancePrefs[focusSectionExpandedKey("habits")] == true) "habits" else null,
+            )
+
             GlanceTheme {
                 WidgetContent(
                     context = context,
@@ -118,6 +129,7 @@ class FocusGlanceWidget : GlanceAppWidget() {
                     pendingCount = pendingCount,
                     style = effectiveStyle,
                     activeView = effectiveView,
+                    expandedSections = expandedSections,
                     isConfigured = settings.isConfigured,
                 )
             }
@@ -212,6 +224,7 @@ private fun WidgetContent(
     pendingCount: Int,
     style: WidgetStyle,
     activeView: WidgetView,
+    expandedSections: Set<String>,
     isConfigured: Boolean,
 ) {
     val size = LocalSize.current
@@ -267,7 +280,11 @@ private fun WidgetContent(
         }
 
         if (activeView == WidgetView.FOCUS) {
-            WidgetFocusView(dailyPlan = dailyPlan, palette = palette)
+            WidgetFocusView(
+                dailyPlan = dailyPlan,
+                expandedSections = expandedSections,
+                palette = palette,
+            )
             return@Column
         }
 
@@ -372,16 +389,25 @@ private fun WidgetContent(
 @Composable
 private fun WidgetFocusView(
     dailyPlan: DailyPlanResponseDto?,
+    expandedSections: Set<String>,
     palette: WidgetPalette,
 ) {
     val mandatory = dailyPlan?.mandatoryTasks.orEmpty()
-    val pendingRecs = buildList {
-        dailyPlan?.primaryRecommendation?.let { add(it) }
-        dailyPlan?.secondaryRecommendations?.let { addAll(it) }
-    }
-    val accepted = dailyPlan?.acceptedToday.orEmpty()
+    val tasksSection = dailyPlan?.tasksSection ?: RecommendationSectionDto(
+        section = "tasks",
+        primary = dailyPlan?.primaryRecommendation,
+        alternatives = dailyPlan?.secondaryRecommendations.orEmpty(),
+        accepted = dailyPlan?.acceptedToday.orEmpty(),
+    )
+    val learningSection = dailyPlan?.learningSection ?: RecommendationSectionDto(section = "learning")
+    val habitsSection = dailyPlan?.habitsSection ?: RecommendationSectionDto(section = "habits")
 
-    if (mandatory.isEmpty() && pendingRecs.isEmpty() && accepted.isEmpty()) {
+    val hasAnyContent = mandatory.isNotEmpty() ||
+        listOf(tasksSection, learningSection, habitsSection).any {
+            it.primary != null || it.accepted.isNotEmpty()
+        }
+
+    if (!hasAnyContent) {
         Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -398,6 +424,12 @@ private fun WidgetFocusView(
         return
     }
 
+    val sections = listOf(
+        Triple("tasks", "TASKS", tasksSection),
+        Triple("learning", "LEARNING", learningSection),
+        Triple("habits", "HABITS", habitsSection),
+    )
+
     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
         // 1. Mandatory obligations (assignments due today/overdue/tomorrow) ALWAYS first.
         if (mandatory.isNotEmpty()) {
@@ -412,7 +444,7 @@ private fun WidgetFocusView(
                     modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
-            items(mandatory.take(4), itemId = { ("mand:${it.id}").hashCode().toLong() }) { task ->
+            items(mandatory.take(3), itemId = { ("mand:${it.id}").hashCode().toLong() }) { task ->
                 Column(modifier = GlanceModifier.fillMaxWidth()) {
                     WidgetTaskRow(
                         task = task,
@@ -425,56 +457,118 @@ private fun WidgetFocusView(
             }
         }
 
-        // 2. Suggested next (1-3 project/learning/variety items shown directly, not just one).
-        if (pendingRecs.isNotEmpty()) {
-            item(itemId = -102L) {
-                Text(
-                    text = "THEN CONSIDER",
-                    style = TextStyle(
-                        color = palette.mutedText,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    modifier = GlanceModifier.padding(horizontal = 4.dp, vertical = 3.dp),
-                )
-            }
-            items(pendingRecs, itemId = { ("rec:${it.id}").hashCode().toLong() }) { rec ->
-                Column(modifier = GlanceModifier.fillMaxWidth()) {
-                    WidgetRecommendationCard(rec = rec, palette = palette)
-                    Spacer(modifier = GlanceModifier.height(4.dp))
+        // 2. Three strictly separate expandable sections (1 item per section by default).
+        sections.forEachIndexed { idx, (key, label, sec) ->
+            val isExpanded = key in expandedSections
+            val altCount = sec.alternatives.size
+            val chevron = if (isExpanded) "▾" else "▸"
+            val countSuffix = if (altCount > 0) " (+$altCount)" else ""
+
+            item(itemId = (-200L - idx)) {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 3.dp)
+                        .clickable(
+                            actionRunCallback<ToggleFocusSectionAction>(
+                                actionParametersOf(WidgetParamKeys.FocusSection to key)
+                            )
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "$chevron $label$countSuffix",
+                        style = TextStyle(
+                            color = palette.mutedText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
                 }
             }
-        }
 
-        // 3. Accepted items selected for today.
-        if (accepted.isNotEmpty()) {
-            items(accepted, itemId = { ("acc:${it.id}").hashCode().toLong() }) { rec ->
-                Column(modifier = GlanceModifier.fillMaxWidth()) {
-                    Box(
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .background(palette.rowBg)
-                            .cornerRadius(10.dp)
-                            .padding(horizontal = 9.dp, vertical = 6.dp)
-                            .clickable(
-                                actionRunCallback<OpenTaskAction>(
-                                    actionParametersOf(
-                                        WidgetParamKeys.TaskUrl to (rec.associatedTaskUrl ?: ""),
-                                    )
-                                )
-                            ),
-                    ) {
-                        Text(
-                            text = "✓ ${rec.title}",
-                            style = TextStyle(
-                                color = palette.primaryText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                            maxLines = 1,
-                        )
+            val primary = sec.primary
+            if (primary != null) {
+                item(itemId = ("rec:${primary.id}").hashCode().toLong()) {
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        WidgetRecommendationCard(rec = primary, palette = palette)
+                        Spacer(modifier = GlanceModifier.height(4.dp))
                     }
-                    Spacer(modifier = GlanceModifier.height(4.dp))
+                }
+                if (isExpanded && sec.alternatives.isNotEmpty()) {
+                    items(sec.alternatives, itemId = { ("alt:${it.id}").hashCode().toLong() }) { alt ->
+                        Column(modifier = GlanceModifier.fillMaxWidth()) {
+                            WidgetRecommendationCard(rec = alt, palette = palette)
+                            Spacer(modifier = GlanceModifier.height(4.dp))
+                        }
+                    }
+                }
+            } else if (sec.accepted.isNotEmpty()) {
+                items(sec.accepted, itemId = { ("acc:${it.id}").hashCode().toLong() }) { rec ->
+                    val acceptedHabitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
+                    val acceptedGoalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        Row(
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .background(palette.rowBg)
+                                .cornerRadius(10.dp)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "✓ ${rec.title}",
+                                style = TextStyle(
+                                    color = palette.primaryText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                maxLines = 1,
+                                modifier = GlanceModifier.defaultWeight(),
+                            )
+                            if (rec.section == "habits" && acceptedHabitId != null) {
+                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Box(
+                                    modifier = GlanceModifier
+                                        .background(palette.pillBg)
+                                        .cornerRadius(999.dp)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .clickable(
+                                            actionRunCallback<LogHabitSessionAction>(
+                                                actionParametersOf(WidgetParamKeys.HabitId to acceptedHabitId)
+                                            )
+                                        ),
+                                ) {
+                                    Text(
+                                        text = "Log",
+                                        style = TextStyle(color = palette.primaryText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                            } else if (rec.section == "learning" && acceptedGoalId != null) {
+                                Spacer(modifier = GlanceModifier.width(6.dp))
+                                Box(
+                                    modifier = GlanceModifier
+                                        .background(palette.pillBg)
+                                        .cornerRadius(999.dp)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        .clickable(
+                                            actionRunCallback<LogLearningSessionAction>(
+                                                actionParametersOf(
+                                                    WidgetParamKeys.GoalId to acceptedGoalId,
+                                                    WidgetParamKeys.TopicId to (rec.associatedLearningTopicId ?: ""),
+                                                )
+                                            )
+                                        ),
+                                ) {
+                                    Text(
+                                        text = "Log",
+                                        style = TextStyle(color = palette.primaryText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = GlanceModifier.height(4.dp))
+                    }
                 }
             }
         }
@@ -497,7 +591,7 @@ private fun WidgetRecommendationCard(
             text = rec.title,
             style = TextStyle(
                 color = palette.primaryText,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
             ),
             maxLines = 2,
@@ -512,14 +606,66 @@ private fun WidgetRecommendationCard(
         Spacer(modifier = GlanceModifier.height(3.dp))
         Text(
             text = rec.reason,
-            style = TextStyle(color = palette.mutedText, fontSize = 11.5.sp),
+            style = TextStyle(color = palette.mutedText, fontSize = 11.sp),
             maxLines = 3,
         )
-        Spacer(modifier = GlanceModifier.height(8.dp))
+        Spacer(modifier = GlanceModifier.height(7.dp))
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
+            val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
+            if (rec.section == "habits" && habitId != null) {
+                Box(
+                    modifier = GlanceModifier
+                        .background(palette.pillBg)
+                        .cornerRadius(999.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .clickable(
+                            actionRunCallback<LogHabitSessionAction>(
+                                actionParametersOf(WidgetParamKeys.HabitId to habitId)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Log",
+                        style = TextStyle(
+                            color = palette.primaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                }
+                Spacer(modifier = GlanceModifier.width(5.dp))
+            } else if (rec.section == "learning" && goalId != null) {
+                Box(
+                    modifier = GlanceModifier
+                        .background(palette.pillBg)
+                        .cornerRadius(999.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .clickable(
+                            actionRunCallback<LogLearningSessionAction>(
+                                actionParametersOf(
+                                    WidgetParamKeys.GoalId to goalId,
+                                    WidgetParamKeys.TopicId to (rec.associatedLearningTopicId ?: ""),
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Log",
+                        style = TextStyle(
+                            color = palette.primaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                }
+                Spacer(modifier = GlanceModifier.width(5.dp))
+            }
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -540,12 +686,12 @@ private fun WidgetRecommendationCard(
                     text = "Yes",
                     style = TextStyle(
                         color = ColorProvider(Color.White),
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
             }
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(5.dp))
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -566,7 +712,7 @@ private fun WidgetRecommendationCard(
                     text = "No",
                     style = TextStyle(
                         color = palette.primaryText,
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                 )

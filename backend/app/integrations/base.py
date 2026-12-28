@@ -14,6 +14,9 @@ class ExternalProject:
     name: str
     parent_name: str | None = None
     external_url: str | None = None
+    workspace_id: str | None = None
+    space_id: str | None = None
+    folder_id: str | None = None
     default_open_status: str | None = None
     default_closed_status: str | None = None
     statuses: list[dict[str, str]] = field(default_factory=list)

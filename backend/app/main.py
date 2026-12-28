@@ -18,6 +18,7 @@ from app.config import Settings, get_settings
 from app.db.session import build_session_factory, create_db_engine, init_db
 from app.errors import AppError
 from app.integrations.base import TaskProvider
+from app.integrations.clickup_docs import ClickUpDocsService
 from app.integrations.registry import build_providers
 from app.schemas.common import TaskSource
 from app.services.sync import SyncService, run_periodic_sync_loop
@@ -30,6 +31,7 @@ def create_app(
     settings: Settings | None = None,
     providers_override: dict[TaskSource, TaskProvider] | None = None,
     llm_provider_override: LLMProvider | None = None,
+    clickup_docs_service_override: ClickUpDocsService | None = None,
     enable_background_sync: bool = True,
 ) -> FastAPI:
     cfg = settings or get_settings()
@@ -41,11 +43,18 @@ def create_app(
         init_db(engine)
         session_factory = build_session_factory(engine)
         providers = providers_override if providers_override is not None else build_providers(cfg)
+        clickup_docs_service = (
+            clickup_docs_service_override
+            if clickup_docs_service_override is not None
+            else ClickUpDocsService(settings=cfg)
+        )
         planning_service = PlanningService(
             session_factory=session_factory,
             settings=cfg,
             llm_provider=llm_provider_override,
+            clickup_docs_service=clickup_docs_service,
         )
+        planning_service.set_loop(asyncio.get_running_loop())
         sync_service = SyncService(
             session_factory=session_factory,
             providers=providers,
@@ -58,6 +67,7 @@ def create_app(
         app.state.engine = engine
         app.state.session_factory = session_factory
         app.state.providers = providers
+        app.state.clickup_docs_service = clickup_docs_service
         app.state.sync_service = sync_service
         app.state.planning_service = planning_service
 
@@ -70,6 +80,7 @@ def create_app(
         try:
             yield
         finally:
+            await planning_service.shutdown()
             if bg_task is not None:
                 bg_task.cancel()
                 try:

@@ -63,6 +63,9 @@ def upsert_external_project(
             name=incoming.name,
             parent_name=incoming.parent_name,
             external_url=incoming.external_url,
+            workspace_id=incoming.workspace_id,
+            space_id=incoming.space_id,
+            folder_id=incoming.folder_id,
             default_open_status=incoming.default_open_status,
             default_closed_status=incoming.default_closed_status,
             statuses=incoming.statuses,
@@ -75,6 +78,9 @@ def upsert_external_project(
     existing.name = incoming.name
     existing.parent_name = incoming.parent_name
     existing.external_url = incoming.external_url
+    existing.workspace_id = incoming.workspace_id or existing.workspace_id
+    existing.space_id = incoming.space_id or existing.space_id
+    existing.folder_id = incoming.folder_id if incoming.folder_id is not None else existing.folder_id
     existing.default_open_status = incoming.default_open_status
     existing.default_closed_status = incoming.default_closed_status
     existing.statuses = incoming.statuses

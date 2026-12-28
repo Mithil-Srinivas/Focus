@@ -1,13 +1,17 @@
 """Project listing and app-specific metadata endpoints."""
 
-from fastapi import APIRouter, Depends
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import AuthPrincipal, get_db_session, require_client_auth
-from app.db.models import ProjectModel, TaskModel
+from app.db.models import ClickUpDocCacheModel, ProjectModel, TaskModel
 from app.errors import NotFoundError
-from app.schemas.common import TaskSource
+from app.schemas.common import TaskSource, ensure_utc
 from app.schemas.projects import (
     ProjectListResponse,
     ProjectResponse,
@@ -90,3 +94,52 @@ def update_project_metadata(
     session.refresh(project)
     counts = _load_open_counts(session)
     return _to_response(project, counts)
+
+
+class ProjectDocCacheResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    doc_id: str
+    workspace_id: str
+    parent_type: str
+    parent_id: str
+    name: str
+    content_excerpt: str | None = None
+    date_updated_ms: str | None = None
+    last_synced_at: datetime
+    fetch_error: str | None = None
+
+    @field_validator("last_synced_at", mode="before")
+    @classmethod
+    def _normalize_tz(cls, v: Any) -> Any:
+        if isinstance(v, datetime):
+            return ensure_utc(v)
+        return v
+
+
+@router.get("/docs", response_model=list[ProjectDocCacheResponse])
+def list_cached_project_docs(
+    _principal: AuthPrincipal = Depends(require_client_auth),
+    session: Session = Depends(get_db_session),
+) -> list[ProjectDocCacheResponse]:
+    """List cached read-only ClickUp Project Docs used as task recommendation context."""
+    rows = session.scalars(
+        select(ClickUpDocCacheModel).order_by(ClickUpDocCacheModel.name.asc())
+    ).all()
+    return [ProjectDocCacheResponse.model_validate(r) for r in rows]
+
+
+@router.post("/docs/refresh")
+async def refresh_project_docs(
+    request: Request,
+    force: bool = Query(default=False),
+    _principal: AuthPrincipal = Depends(require_client_auth),
+    session: Session = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Refresh read-only ClickUp Project Docs cache (API v3)."""
+    docs_service = request.app.state.clickup_docs_service
+    result = await docs_service.sync_docs_for_projects(session, force=force)
+    planning = getattr(request.app.state, "planning_service", None)
+    if planning is not None and result.get("docs_updated", 0) > 0:
+        planning.schedule_refresh(force=False)
+    return result

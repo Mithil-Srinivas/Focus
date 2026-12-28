@@ -3,11 +3,18 @@ import type {
   CreateTaskPayload,
   DailyPlanResponse,
   DashboardResponse,
+  Habit,
+  HabitSession,
+  LearningGoalDetail,
+  LearningGoalSummary,
+  LearningSession,
+  LearningTopicNode,
   Project,
   Recommendation,
   SyncState,
   Task,
   TaskSource,
+  TopicStatus,
   UpdateTaskPayload,
 } from "../types";
 
@@ -187,6 +194,190 @@ export class FocusApiClient {
         body: JSON.stringify({ decision }),
       }
     );
+  }
+
+  // ---- Habits API ----
+
+  async listHabits(): Promise<Habit[]> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<Habit[]>(`/api/v1/habits?${params.toString()}`);
+  }
+
+  async createHabit(payload: {
+    name: string;
+    description?: string | null;
+    weekly_target: number;
+    estimated_duration_minutes?: number | null;
+    notes?: string | null;
+  }): Promise<Habit> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<Habit>(`/api/v1/habits?${params.toString()}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateHabit(
+    habitId: string,
+    payload: Partial<{
+      name: string;
+      description: string | null;
+      weekly_target: number;
+      estimated_duration_minutes: number | null;
+      is_active: boolean;
+      notes: string | null;
+    }>
+  ): Promise<Habit> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<Habit>(
+      `/api/v1/habits/${encodeURIComponent(habitId)}?${params.toString()}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  }
+
+  async deleteHabit(habitId: string): Promise<void> {
+    await this.request<void>(`/api/v1/habits/${encodeURIComponent(habitId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async logHabitSession(
+    habitId: string,
+    payload: { session_date?: string; duration_minutes?: number | null; notes?: string | null } = {}
+  ): Promise<HabitSession> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<HabitSession>(
+      `/api/v1/habits/${encodeURIComponent(habitId)}/sessions?${params.toString()}`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async listHabitSessions(habitId: string): Promise<HabitSession[]> {
+    return this.request<HabitSession[]>(
+      `/api/v1/habits/${encodeURIComponent(habitId)}/sessions`
+    );
+  }
+
+  // ---- Learning API ----
+
+  async listLearningGoals(): Promise<LearningGoalSummary[]> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningGoalSummary[]>(`/api/v1/learning/goals?${params.toString()}`);
+  }
+
+  async getLearningGoal(goalId: string): Promise<LearningGoalDetail> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningGoalDetail>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}?${params.toString()}`
+    );
+  }
+
+  async createLearningGoal(payload: {
+    name: string;
+    description?: string | null;
+    notes?: string | null;
+  }): Promise<LearningGoalDetail> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningGoalDetail>(`/api/v1/learning/goals?${params.toString()}`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateLearningGoal(
+    goalId: string,
+    payload: Partial<{
+      name: string;
+      description: string | null;
+      is_active: boolean;
+      notes: string | null;
+    }>
+  ): Promise<LearningGoalDetail> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningGoalDetail>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}?${params.toString()}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  }
+
+  async deleteLearningGoal(goalId: string): Promise<void> {
+    await this.request<void>(`/api/v1/learning/goals/${encodeURIComponent(goalId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async createLearningTopic(
+    goalId: string,
+    payload: {
+      title: string;
+      parent_topic_id?: string | null;
+      status?: TopicStatus;
+      prerequisite_ids?: string[];
+      notes?: string | null;
+    }
+  ): Promise<LearningTopicNode> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningTopicNode>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}/topics?${params.toString()}`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async updateLearningTopic(
+    topicId: string,
+    payload: Partial<{
+      title: string;
+      status: TopicStatus;
+      sort_order: number;
+      prerequisite_ids: string[];
+      notes: string | null;
+    }>
+  ): Promise<LearningTopicNode> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningTopicNode>(
+      `/api/v1/learning/topics/${encodeURIComponent(topicId)}?${params.toString()}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  }
+
+  async reorderLearningTopics(
+    goalId: string,
+    items: Array<{ topic_id: string; sort_order: number; parent_topic_id?: string | null }>
+  ): Promise<LearningGoalDetail> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningGoalDetail>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}/topics/reorder?${params.toString()}`,
+      { method: "POST", body: JSON.stringify({ items }) }
+    );
+  }
+
+  async deleteLearningTopic(topicId: string): Promise<void> {
+    await this.request<void>(`/api/v1/learning/topics/${encodeURIComponent(topicId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async logLearningSession(
+    goalId: string,
+    payload: { topic_id?: string | null; duration_minutes?: number | null; notes?: string | null } = {}
+  ): Promise<LearningSession> {
+    const params = new URLSearchParams({ tz: clientTimezone() });
+    return this.request<LearningSession>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}/sessions?${params.toString()}`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  }
+
+  async listLearningSessions(goalId: string): Promise<LearningSession[]> {
+    return this.request<LearningSession[]>(
+      `/api/v1/learning/goals/${encodeURIComponent(goalId)}/sessions`
+    );
+  }
+
+  async refreshProjectDocs(force = true): Promise<{ docs_checked: number; docs_updated: number; errors: number }> {
+    return this.request(`/api/v1/projects/docs/refresh?force=${force ? "true" : "false"}`, {
+      method: "POST",
+    });
   }
 }
 

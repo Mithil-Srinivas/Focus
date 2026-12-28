@@ -226,6 +226,7 @@ class ClickUpProvider:
                     )
                     folders = folder_data.get("folders") if isinstance(folder_data, dict) else []
                     for folder in folders:
+                        folder_id = str(folder.get("id", "")) or None
                         folder_name = str(folder.get("name", "")).strip() or "Folder"
                         for lst in folder.get("lists") or []:
                             list_id = str(lst.get("id", ""))
@@ -238,6 +239,9 @@ class ClickUpProvider:
                                     external_id=list_id,
                                     name=str(lst.get("name", "")).strip() or "(Untitled list)",
                                     parent_name=f"{space_name} / {folder_name}",
+                                    workspace_id=team_id,
+                                    space_id=space_id,
+                                    folder_id=folder_id,
                                     default_open_status=l_open or space_open,
                                     default_closed_status=l_closed or space_closed,
                                     statuses=l_statuses or space_statuses,
@@ -265,6 +269,9 @@ class ClickUpProvider:
                                 external_id=list_id,
                                 name=str(lst.get("name", "")).strip() or "(Untitled list)",
                                 parent_name=space_name,
+                                workspace_id=team_id,
+                                space_id=space_id,
+                                folder_id=None,
                                 default_open_status=l_open or space_open,
                                 default_closed_status=l_closed or space_closed,
                                 statuses=l_statuses or space_statuses,

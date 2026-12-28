@@ -138,19 +138,35 @@ enum class WidgetView(val key: String, val shortLabel: String, val title: String
 data class RecommendationDto(
     val id: String,
     @SerialName("plan_date") val planDate: String,
+    val section: String = "tasks",
     @SerialName("recommendation_type") val recommendationType: String,
     val title: String,
     val reason: String,
     @SerialName("associated_task_id") val associatedTaskId: String? = null,
     @SerialName("associated_task_url") val associatedTaskUrl: String? = null,
     @SerialName("associated_task_source") val associatedTaskSource: String? = null,
+    @SerialName("associated_habit_id") val associatedHabitId: String? = null,
+    @SerialName("associated_habit_name") val associatedHabitName: String? = null,
     @SerialName("associated_learning_goal_id") val associatedLearningGoalId: String? = null,
     @SerialName("associated_learning_goal_name") val associatedLearningGoalName: String? = null,
+    @SerialName("associated_learning_topic_id") val associatedLearningTopicId: String? = null,
+    @SerialName("associated_learning_topic_title") val associatedLearningTopicTitle: String? = null,
+    @SerialName("project_doc_used") val projectDocUsed: String? = null,
     val priority: String = "medium",
     @SerialName("estimated_effort") val estimatedEffort: String? = null,
     val origin: String = "deterministic",
     @SerialName("rank_order") val rankOrder: Int = 0,
     val status: String = "pending",
+)
+
+@Serializable
+data class RecommendationSectionDto(
+    val section: String,
+    val primary: RecommendationDto? = null,
+    val alternatives: List<RecommendationDto> = emptyList(),
+    val accepted: List<RecommendationDto> = emptyList(),
+    val source: String? = null,
+    @SerialName("empty_reason") val emptyReason: String? = null,
 )
 
 @Serializable
@@ -163,9 +179,22 @@ data class DailyPlanResponseDto(
     @SerialName("generated_at") val generatedAt: String? = null,
     @SerialName("last_error") val lastError: String? = null,
     @SerialName("mandatory_tasks") val mandatoryTasks: List<TaskDto> = emptyList(),
+    @SerialName("tasks_section") val tasksSection: RecommendationSectionDto? = null,
+    @SerialName("habits_section") val habitsSection: RecommendationSectionDto? = null,
+    @SerialName("learning_section") val learningSection: RecommendationSectionDto? = null,
     @SerialName("primary_recommendation") val primaryRecommendation: RecommendationDto? = null,
     @SerialName("secondary_recommendations") val secondaryRecommendations: List<RecommendationDto> = emptyList(),
     @SerialName("accepted_today") val acceptedToday: List<RecommendationDto> = emptyList(),
+)
+
+@Serializable
+data class LearningSessionRequestDto(
+    @SerialName("topic_id") val topicId: String? = null,
+)
+
+@Serializable
+data class HabitSessionRequestDto(
+    @SerialName("duration_minutes") val durationMinutes: Int? = null,
 )
 
 @Serializable
