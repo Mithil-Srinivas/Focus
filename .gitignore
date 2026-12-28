@@ -6,6 +6,7 @@
 # Local databases & runtime data (anchored so source packages named 'data/' are tracked)
 /data/
 /backend/data/
+/scripts/logs/
 *.db
 *.db-shm
 *.db-wal

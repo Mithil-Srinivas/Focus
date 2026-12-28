@@ -43,7 +43,15 @@ Rules:
 - Avoid recently rejected or repeatedly suggested activities.
 - If mandatory_count>=4 or overdue_count>=2, prefer workload_reduction.
 - If no suitable recommendation exists, return {"recommendations":[]}.
-- Prefer quality over quantity. One good recommendation is better than three mediocre ones."""
+- Prefer quality over quantity. One good recommendation is better than three mediocre ones.
+- Recent activity is supporting context, not proof that a task is relevant.
+- Do not infer that a task is related to recent assignments unless the supplied data establishes that connection.
+- Evaluate each task independently based on its description, project context, status, and available activity history.
+- Do not recommend multiple tasks merely because they share the same project or broad category.
+- Reasons must explain a concrete connection between the task and the user's current context.
+- Never fabricate progress, upcoming work, or project relationships.
+- If the context is insufficient to justify a recommendation, choose another candidate.
+- Do not force three recommendations. Return only genuinely useful suggestions."""
 
 
 @dataclass(frozen=True)

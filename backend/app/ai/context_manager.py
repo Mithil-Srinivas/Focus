@@ -111,6 +111,7 @@ class PlanningContext:
                 {
                     "id": t.id,
                     "title": t.title[:60],
+                    "desc": (t.description or "").strip()[:80] or None,
                     "status": t.status_label,
                     "project": t.project_name,
                     "tags": list(t.labels or [])[:3],
