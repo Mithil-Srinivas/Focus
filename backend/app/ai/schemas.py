@@ -52,7 +52,7 @@ class LLMTaskDraft(BaseModel):
 class LLMHabitDraft(BaseModel):
     title: str = Field(min_length=2, max_length=200)
     reason: str = Field(min_length=4, max_length=500)
-    associated_habit_id: str | None = None
+    associated_task_id: str | None = None
     priority: Literal["high", "medium", "low"] = "medium"
     estimated_effort: str | None = Field(default=None, max_length=48)
 
@@ -61,8 +61,7 @@ class LLMLearningDraft(BaseModel):
     recommendation_type: Literal["learning", "continuity", "variety"] = "learning"
     title: str = Field(min_length=2, max_length=200)
     reason: str = Field(min_length=4, max_length=500)
-    associated_learning_goal_id: str | None = None
-    associated_learning_topic_id: str | None = None
+    associated_task_id: str | None = None
     priority: Literal["high", "medium", "low"] = "medium"
     estimated_effort: str | None = Field(default=None, max_length=48)
 
@@ -107,6 +106,8 @@ class RecommendationResponse(BaseModel):
     associated_learning_goal_name: str | None = None
     associated_learning_topic_id: str | None = None
     associated_learning_topic_title: str | None = None
+    subject_name: str | None = None
+    chapter_tag: str | None = None
     project_doc_used: str | None = None
     priority: str
     estimated_effort: str | None = None

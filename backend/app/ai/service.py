@@ -183,9 +183,19 @@ class PlanningService:
             )
             doc_used = (
                 doc_names_by_proj.get(t.project_external_id)
-                if (t and t.project_external_id)
+                if (t and t.project_external_id and r.section == RecommendationSection.TASKS.value)
                 else None
             )
+            subject_name: str | None = None
+            chapter_tag: str | None = None
+            if t is not None and r.section == RecommendationSection.LEARNING.value:
+                proj_obj = projects_map.get(t.project_external_id) if t.project_external_id else None
+                if proj_obj is not None and proj_obj.parent_name and " / " in proj_obj.parent_name:
+                    subject_name = proj_obj.parent_name.split(" / ", 1)[1].strip() or proj_obj.name
+                else:
+                    subject_name = t.project_name
+                if t.labels:
+                    chapter_tag = str(t.labels[0]).strip() or None
             section_val = r.section or RecommendationSection.TASKS.value
             try:
                 section_enum = RecommendationSection(section_val)
@@ -209,6 +219,8 @@ class PlanningService:
                     associated_learning_goal_name=goal_name,
                     associated_learning_topic_id=r.associated_learning_topic_id,
                     associated_learning_topic_title=topic.title if topic else None,
+                    subject_name=subject_name,
+                    chapter_tag=chapter_tag,
                     project_doc_used=doc_used,
                     priority=r.priority,
                     estimated_effort=r.estimated_effort,
@@ -243,9 +255,9 @@ class PlanningService:
             if section == RecommendationSection.TASKS and not ctx.candidate_tasks:
                 empty_reason = "No optional project tasks open right now."
             elif section == RecommendationSection.HABITS and not ctx.habit_candidates:
-                empty_reason = "No habits due right now (weekly targets met, logged today, or paused)."
+                empty_reason = "No habits due in your ClickUp Habits list right now."
             elif section == RecommendationSection.LEARNING and not ctx.learning_candidates:
-                empty_reason = "No eligible learning topics right now (check goals or prerequisites)."
+                empty_reason = "No open subtopics found in your ClickUp `loaf` learning folders."
 
         return RecommendationSectionResponse(
             section=section,
@@ -268,6 +280,7 @@ class PlanningService:
                 tz=tz,
                 reference_date=today,
                 memory_list_id=self._settings.clickup_ai_memory_list_id,
+                settings=self._settings,
             )
 
             state = session.get(AIPlanningStateModel, 1)
@@ -349,6 +362,7 @@ class PlanningService:
                     tz=tz,
                     reference_date=today,
                     memory_list_id=self._settings.clickup_ai_memory_list_id,
+                    settings=self._settings,
                 )
 
                 state = session.get(AIPlanningStateModel, 1)

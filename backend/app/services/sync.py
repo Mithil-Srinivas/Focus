@@ -40,6 +40,7 @@ def _task_fields_changed(existing: TaskModel, incoming: ExternalTask, project_na
             existing.project_external_id != incoming.project_external_id,
             existing.project_name != resolved_project_name,
             list(existing.labels or []) != list(incoming.labels or []),
+            existing.order_index != incoming.order_index,
             existing.external_url != incoming.external_url,
             existing_ext_updated != incoming_ext_updated,
             existing.is_deleted_remotely is True,
@@ -120,6 +121,7 @@ def upsert_external_task(
             project_external_id=incoming.project_external_id,
             project_name=resolved_project_name,
             labels=list(incoming.labels),
+            order_index=incoming.order_index,
             external_url=incoming.external_url,
             external_updated_at=ensure_utc(incoming.external_updated_at),
             last_synced_at=synced_at,
@@ -147,6 +149,7 @@ def upsert_external_task(
         existing.project_external_id = incoming.project_external_id
         existing.project_name = resolved_project_name
         existing.labels = list(incoming.labels)
+        existing.order_index = incoming.order_index
         existing.external_url = incoming.external_url
         existing.external_updated_at = ensure_utc(incoming.external_updated_at)
         existing.is_deleted_remotely = False
@@ -318,7 +321,45 @@ class SyncService:
                         row.last_synced_at = synced_at
                         row.version += 1
                         removed_count += 1
+                session.commit()
 
+            # For ClickUp `loaf` Habits & Learning lists, also pull recent closed tasks
+            # so habit streaks/completions and finished chapters stay accurate.
+            if source == TaskSource.CLICKUP and hasattr(provider, "fetch_closed_tasks_for_lists"):
+                from app.services.clickup_loaf import classify_clickup_projects
+
+                with self._session_factory() as session:
+                    all_clickup_projs = list(
+                        session.scalars(
+                            select(ProjectModel).where(
+                                ProjectModel.source == TaskSource.CLICKUP.value
+                            )
+                        ).all()
+                    )
+                    loaf_cls = classify_clickup_projects(all_clickup_projs, self._settings)
+                    target_loaf_lists = sorted(
+                        loaf_cls.habits_list_ids | loaf_cls.learning_list_ids
+                    )
+
+                if target_loaf_lists:
+                    closed_tasks = await provider.fetch_closed_tasks_for_lists(target_loaf_lists)
+                    if closed_tasks:
+                        with self._session_factory() as session:
+                            for ctask in closed_tasks:
+                                p_name = (
+                                    project_names.get(ctask.project_external_id)
+                                    if ctask.project_external_id
+                                    else None
+                                )
+                                upsert_external_task(
+                                    session,
+                                    ctask,
+                                    synced_at=synced_at,
+                                    project_name=p_name,
+                                )
+                            session.commit()
+
+            with self._session_factory() as session:
                 state = self._get_or_create_state(session, source)
                 state.status = SyncStatus.OK.value
                 state.last_success_at = synced_at

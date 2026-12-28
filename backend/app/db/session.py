@@ -48,6 +48,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         return
 
     additions: dict[str, list[tuple[str, str]]] = {
+        "tasks": [
+            ("order_index", "FLOAT"),
+        ],
         "projects": [
             ("workspace_id", "VARCHAR(128)"),
             ("space_id", "VARCHAR(128)"),

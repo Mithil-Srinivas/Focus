@@ -151,6 +151,8 @@ data class RecommendationDto(
     @SerialName("associated_learning_goal_name") val associatedLearningGoalName: String? = null,
     @SerialName("associated_learning_topic_id") val associatedLearningTopicId: String? = null,
     @SerialName("associated_learning_topic_title") val associatedLearningTopicTitle: String? = null,
+    @SerialName("subject_name") val subjectName: String? = null,
+    @SerialName("chapter_tag") val chapterTag: String? = null,
     @SerialName("project_doc_used") val projectDocUsed: String? = null,
     val priority: String = "medium",
     @SerialName("estimated_effort") val estimatedEffort: String? = null,

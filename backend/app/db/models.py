@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -60,6 +61,7 @@ class TaskModel(Base):
     project_external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     project_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     labels: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    order_index: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     external_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     external_updated_at: Mapped[datetime | None] = mapped_column(

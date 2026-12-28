@@ -38,6 +38,7 @@ class ExternalTask:
     project_external_id: str | None = None
     project_name: str | None = None
     labels: list[str] = field(default_factory=list)
+    order_index: float | None = None
     external_url: str | None = None
     external_updated_at: datetime | None = None
 

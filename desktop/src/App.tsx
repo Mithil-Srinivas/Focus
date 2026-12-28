@@ -1,5 +1,4 @@
 import {
-  BookOpen,
   FolderKanban,
   Maximize2,
   Minimize2,
@@ -7,13 +6,10 @@ import {
   Monitor,
   Pin,
   RefreshCw,
-  Repeat,
   Settings,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-import { HabitsPanel } from "./components/HabitsPanel";
-import { LearningPanel } from "./components/LearningPanel";
 import { QuickCapture } from "./components/QuickCapture";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { TaskDetailPanel } from "./components/TaskDetailPanel";
@@ -66,8 +62,6 @@ export function App() {
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [showHabits, setShowHabits] = useState(false);
-  const [showLearning, setShowLearning] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -178,34 +172,20 @@ export function App() {
     [client, fetchDailyPlan]
   );
 
-  const handleLogHabitSession = useCallback(
-    async (habitId: string) => {
+  const handleCompleteAssociatedTask = useCallback(
+    async (taskId: string) => {
       setPlanBusy(true);
       try {
-        await client.logHabitSession(habitId);
+        await client.completeTask(taskId);
+        await fetchDashboard();
         await fetchDailyPlan();
-      } catch {
-        setBannerError("Could not log habit session.");
+      } catch (err) {
+        setBannerError(err instanceof ApiError ? err.message : "Could not complete task in ClickUp.");
       } finally {
         setPlanBusy(false);
       }
     },
-    [client, fetchDailyPlan]
-  );
-
-  const handleLogLearningSession = useCallback(
-    async (goalId: string, topicId: string | null) => {
-      setPlanBusy(true);
-      try {
-        await client.logLearningSession(goalId, { topic_id: topicId });
-        await fetchDailyPlan();
-      } catch {
-        setBannerError("Could not log learning session.");
-      } finally {
-        setPlanBusy(false);
-      }
-    },
-    [client, fetchDailyPlan]
+    [client, fetchDailyPlan, fetchDashboard]
   );
 
   useEffect(() => {
@@ -570,10 +550,7 @@ export function App() {
         onRefresh={() => void handleRefreshPlan()}
         onFeedback={(id, decision) => void handleRecommendationFeedback(id, decision)}
         onOpenExternal={openExternalUrl}
-        onLogHabitSession={(habitId) => void handleLogHabitSession(habitId)}
-        onLogLearningSession={(goalId, topicId) => void handleLogLearningSession(goalId, topicId)}
-        onOpenHabits={() => setShowHabits(true)}
-        onOpenLearning={() => setShowLearning(true)}
+        onCompleteTask={(taskId) => void handleCompleteAssociatedTask(taskId)}
       />
     );
 
@@ -665,22 +642,6 @@ export function App() {
             onClick={() => void switchMode()}
           >
             {mode === "expanded" ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${showLearning ? " active" : ""}`}
-            title="Learning roadmaps"
-            onClick={() => setShowLearning((s) => !s)}
-          >
-            <BookOpen size={13} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${showHabits ? " active" : ""}`}
-            title="Habits"
-            onClick={() => setShowHabits((s) => !s)}
-          >
-            <Repeat size={13} />
           </button>
           <button
             type="button"
@@ -791,24 +752,6 @@ export function App() {
           settings={settings}
           onSave={handleSaveSettings}
           onClose={() => setShowSettings(false)}
-        />
-      )}
-
-      {/* Habits Management Overlay */}
-      {showHabits && (
-        <HabitsPanel
-          client={client}
-          onClose={() => setShowHabits(false)}
-          onChanged={() => void fetchDailyPlan()}
-        />
-      )}
-
-      {/* Learning Roadmaps Overlay */}
-      {showLearning && (
-        <LearningPanel
-          client={client}
-          onClose={() => setShowLearning(false)}
-          onChanged={() => void fetchDailyPlan()}
         />
       )}
     </div>

@@ -505,8 +505,7 @@ private fun WidgetFocusView(
                 }
             } else if (sec.accepted.isNotEmpty()) {
                 items(sec.accepted, itemId = { ("acc:${it.id}").hashCode().toLong() }) { rec ->
-                    val acceptedHabitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
-                    val acceptedGoalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
+                    val associatedTaskId = rec.associatedTaskId?.takeIf { it.isNotBlank() }
                     Column(modifier = GlanceModifier.fillMaxWidth()) {
                         Row(
                             modifier = GlanceModifier
@@ -526,7 +525,7 @@ private fun WidgetFocusView(
                                 maxLines = 1,
                                 modifier = GlanceModifier.defaultWeight(),
                             )
-                            if (rec.section == "habits" && acceptedHabitId != null) {
+                            if ((rec.section == "habits" || rec.section == "learning") && associatedTaskId != null) {
                                 Spacer(modifier = GlanceModifier.width(6.dp))
                                 Box(
                                     modifier = GlanceModifier
@@ -534,34 +533,13 @@ private fun WidgetFocusView(
                                         .cornerRadius(999.dp)
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                         .clickable(
-                                            actionRunCallback<LogHabitSessionAction>(
-                                                actionParametersOf(WidgetParamKeys.HabitId to acceptedHabitId)
+                                            actionRunCallback<CompleteTaskAction>(
+                                                actionParametersOf(WidgetParamKeys.TaskId to associatedTaskId)
                                             )
                                         ),
                                 ) {
                                     Text(
-                                        text = "Log",
-                                        style = TextStyle(color = palette.primaryText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                                    )
-                                }
-                            } else if (rec.section == "learning" && acceptedGoalId != null) {
-                                Spacer(modifier = GlanceModifier.width(6.dp))
-                                Box(
-                                    modifier = GlanceModifier
-                                        .background(palette.pillBg)
-                                        .cornerRadius(999.dp)
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                        .clickable(
-                                            actionRunCallback<LogLearningSessionAction>(
-                                                actionParametersOf(
-                                                    WidgetParamKeys.GoalId to acceptedGoalId,
-                                                    WidgetParamKeys.TopicId to (rec.associatedLearningTopicId ?: ""),
-                                                )
-                                            )
-                                        ),
-                                ) {
-                                    Text(
-                                        text = "Log",
+                                        text = "Done",
                                         style = TextStyle(color = palette.primaryText, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
                                     )
                                 }
@@ -614,49 +592,22 @@ private fun WidgetRecommendationCard(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
-            val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
-            if (rec.section == "habits" && habitId != null) {
+            val associatedTaskId = rec.associatedTaskId?.takeIf { it.isNotBlank() }
+            if ((rec.section == "habits" || rec.section == "learning") && associatedTaskId != null) {
                 Box(
                     modifier = GlanceModifier
                         .background(palette.pillBg)
                         .cornerRadius(999.dp)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                         .clickable(
-                            actionRunCallback<LogHabitSessionAction>(
-                                actionParametersOf(WidgetParamKeys.HabitId to habitId)
+                            actionRunCallback<CompleteTaskAction>(
+                                actionParametersOf(WidgetParamKeys.TaskId to associatedTaskId)
                             )
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Log",
-                        style = TextStyle(
-                            color = palette.primaryText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                }
-                Spacer(modifier = GlanceModifier.width(5.dp))
-            } else if (rec.section == "learning" && goalId != null) {
-                Box(
-                    modifier = GlanceModifier
-                        .background(palette.pillBg)
-                        .cornerRadius(999.dp)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                        .clickable(
-                            actionRunCallback<LogLearningSessionAction>(
-                                actionParametersOf(
-                                    WidgetParamKeys.GoalId to goalId,
-                                    WidgetParamKeys.TopicId to (rec.associatedLearningTopicId ?: ""),
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Log",
+                        text = "Done",
                         style = TextStyle(
                             color = palette.primaryText,
                             fontSize = 11.sp,

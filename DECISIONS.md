@@ -49,9 +49,9 @@ This file records significant architectural decisions and the reasoning behind t
 - **Decision:** Provide `POST /api/v1/sync/webhook/{source}` authenticated via per-source shared secret headers (`X-Webhook-Secret`) that triggers a coalesced sync, paired with optional periodic polling (`SYNC_INTERVAL_SECONDS`) and manual refresh (`POST /api/v1/sync`).
 - **Why:** Avoids brittle vendor-specific payload parsing and still cuts polling latency while respecting rate limits via sync cooldowns.
 
-## ADR-012: Separate Tasks, Habits, and Learning Pipelines + Read-Only ClickUp Docs
-- **Decision:** Keep Habits (`habits`, `habit_sessions`), Learning (`learning_goals`, `learning_topics`, `learning_sessions`), and Tasks (`tasks`) in separate data models and independent candidate-selection/validation pipelines. Use existing ClickUp Project Docs (API v3, read-only, TTL-cached) as project context instead of creating a separate Project Information Cards database.
-- **Why:** Weekly recurring habits, ordered prerequisite-driven learning roadmaps, and deadline/project tasks have fundamentally different eligibility and pacing semantics. Accepting a recommendation (`Yes`) never marks tasks complete, logs habit sessions, or changes learning progress.
+## ADR-012: ClickUp `loaf` Space for Habits & Learning + Read-Only Project Docs
+- **Decision:** Keep Habits (weekly recurring tasks inside a `loaf` Habits list), Learning (subject folders inside the `loaf` space with ordered subtopics and chapter tags), and normal Tasks/Projects strictly separated into three independent recommendation pipelines, while using ClickUp itself as the single source of truth. Pull existing ClickUp Project Docs (API v3, read-only, TTL-cached) for normal project folders.
+- **Why:** Reuses ClickUp's native recurrence, manual ordering (`orderindex`), tags (chapters), and Docs without duplicating data into separate local management forms. Finishing all subtopics under a chapter tag automatically rotates the next Learning suggestion to a different subject. Accepting (`Yes`) never completes a ClickUp task; only explicit `Done` triggers write-through completion.
 
 ## Decisions That Would Be Expensive to Change Later
 1. `(source, external_id)` identity & internal UUID scheme (ADR-003).

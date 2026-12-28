@@ -52,12 +52,14 @@
 - Automatic deterministic fallback (including `workload_reduction`) when the LLM is unconfigured or offline.
 - Simple **Yes/No** `Today's Focus` integration in both the Windows desktop widget and the **`Focus` tab** of the single Android Niagara widget.
 
-### Phase 5b — ClickUp Project Docs, Habits & Learning Systems (Completed)
-- **Read-only ClickUp Project Docs (API v3)**: `backend/app/integrations/clickup_docs.py` retrieves existing project/folder Docs, associates them via `LIST → FOLDER → SPACE`, caches with TTL (`CLICKUP_DOCS_CACHE_TTL_SECONDS`), extracts compact high-signal excerpts (`CLICKUP_DOCS_MAX_CHARS`), and passes only matched project Docs to the LLM.
-- **Dedicated Habits system**: separate `habits` and `habit_sessions` tables, Mon–Sun weekly targets with zero missed-week backlog, explicit session logging (only source of completion counts), pause/resume, and independent candidate selection.
-- **Dedicated Learning system**: separate `learning_goals`, `learning_topics` (nested parent/child + manual ordering + prerequisites with cycle rejection), and `learning_sessions` tables. AI never invents topics, restructures roadmaps, or modifies progress.
-- **Three independent recommendation pools**: `tasks_section`, `learning_section`, `habits_section` with per-section validation and deterministic fallback.
-- **Widget UI (Windows + Android/Niagara)**: `Today's Focus` displays three separate expandable sections (`Tasks`, `Learning`, `Habits`), showing 1 recommendation per section when collapsed, with `Yes`/`No` feedback and explicit `Log` session actions. Rollback checkpoint tag: `checkpoint-pre-habits-learning`.
+### Phase 5b — ClickUp Project Docs & `loaf` Space (Habits + Learning) (Completed)
+- **Read-only ClickUp Project Docs (API v3)**: `backend/app/integrations/clickup_docs.py` retrieves existing project/folder Docs, associates them via `LIST → FOLDER → SPACE`, caches with TTL (`CLICKUP_DOCS_CACHE_TTL_SECONDS`, `CLICKUP_DOCS_MAX_CHARS`), and passes only matched project Docs to the LLM.
+- **ClickUp-native `loaf` space (`backend/app/services/clickup_loaf.py`)**:
+  - **Habits list** (auto-detected by `"habit"` inside `loaf`, or explicit `CLICKUP_HABITS_LIST_ID`): weekly recurring tasks directly in ClickUp. Completing marks the real ClickUp task done so ClickUp handles recurrence.
+  - **Learning subject folders** (every folder inside `loaf`, or explicit `CLICKUP_LEARNING_SPACE_ID`): ordered subtopics (`orderindex`) grouped into chapters by ClickUp tags. Continues `in_progress` or the current chapter tag; once a chapter finishes, automatically rotates to another least-recently-studied subject!
+  - Keeps `loaf` lists (Memory, Habits, Learning) excluded from normal Tasks/Projects dashboard views.
+- **Three independent recommendation pools**: `tasks_section`, `learning_section`, `habits_section` with per-section validation against real ClickUp task IDs and deterministic fallback.
+- **Widget UI (Windows + Android/Niagara)**: `Today's Focus` displays three separate expandable sections (`Tasks`, `Learning`, `Habits`), showing 1 recommendation per section when collapsed, with `Open`, `Done` (authoritative ClickUp completion), `Yes`, and `No`. Rollback checkpoint tag: `checkpoint-pre-habits-learning`.
 
 ### Phase 6 — Future expansion (Not started)
 - Additional integrations, calendar sync, richer project knowledge, workload analysis.

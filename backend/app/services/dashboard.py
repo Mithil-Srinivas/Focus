@@ -14,6 +14,7 @@ from app.schemas.dashboard import ActiveProjectSummary, DashboardResponse
 from app.schemas.projects import ProjectResponse
 from app.schemas.sync import SyncStateResponse
 from app.schemas.tasks import TaskResponse
+from app.services.clickup_loaf import classify_clickup_projects
 from app.services.preferences import get_or_create_preferences
 
 
@@ -70,6 +71,14 @@ def build_dashboard(
     local_today = now.astimezone(tz).date()
     upcoming_cutoff = local_today + timedelta(days=upcoming_days)
 
+    all_clickup_projects = list(
+        session.scalars(
+            select(ProjectModel).where(ProjectModel.source == TaskSource.CLICKUP.value)
+        ).all()
+    )
+    loaf_cls = classify_clickup_projects(all_clickup_projects, settings)
+    excluded_list_ids = loaf_cls.all_excluded_from_normal_tasks
+
     open_tasks = session.scalars(
         select(TaskModel).where(
             TaskModel.is_completed.is_(False),
@@ -85,6 +94,13 @@ def build_dashboard(
     important_priorities = {Priority.URGENT.value, Priority.HIGH.value}
 
     for task in open_tasks:
+        # Keep `loaf` Habits/Learning/Memory tasks out of the main assignment/deadline dashboard.
+        if (
+            task.source == TaskSource.CLICKUP.value
+            and task.project_external_id
+            and task.project_external_id in excluded_list_ids
+        ):
+            continue
         eff_date = _effective_due_date(task, tz)
         if eff_date is None:
             if prefs.include_important_in_today and task.priority in important_priorities:
@@ -119,12 +135,11 @@ def build_dashboard(
         (row[0], str(row[1])): int(row[2]) for row in open_counts_rows
     }
 
-    clickup_projects = session.scalars(
-        select(ProjectModel).where(
-            ProjectModel.source == TaskSource.CLICKUP.value,
-            ProjectModel.is_active.is_(True),
-        )
-    ).all()
+    clickup_projects = [
+        p
+        for p in all_clickup_projects
+        if p.is_active and p.external_id not in excluded_list_ids
+    ]
 
     tasks_by_project: dict[str, list[TaskModel]] = {}
     for task in open_tasks:

@@ -13,6 +13,7 @@ from app.config import Settings
 from app.db.models import (
     AIActivityLogModel,
     AILearningGoalModel,
+    ProjectModel,
     TaskModel,
 )
 from app.integrations.base import ExternalProject, ExternalTask
@@ -114,9 +115,9 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
     )
     with TestClient(app) as client:
         headers = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
-        from app.db.models import HabitModel, LearningGoalModel, LearningTopicModel
 
         with app.state.session_factory() as session:
+            # Normal project task (outside `loaf`)
             real_task = TaskModel(
                 source="clickup",
                 external_id="cu-1",
@@ -134,18 +135,47 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
                 priority="urgent",
                 priority_rank=4,
             )
-            habit = HabitModel(name="Guitar", weekly_target=3, estimated_duration_minutes=20)
-            goal = LearningGoalModel(name="Compiler Design")
-            session.add_all([real_task, mandatory_task, habit, goal])
-            session.flush()
-            topic = LearningTopicModel(goal_id=goal.id, title="SSA Form", status="in_progress")
-            session.add(topic)
+            # `loaf` Habits list & Learning subject folder
+            habit_proj = ProjectModel(
+                source="clickup",
+                external_id="list-habits",
+                name="Habits",
+                parent_name="loaf",
+                space_id="space-loaf",
+                folder_id=None,
+            )
+            learning_proj = ProjectModel(
+                source="clickup",
+                external_id="list-compiler",
+                name="Topics",
+                parent_name="loaf / Compiler Design",
+                space_id="space-loaf",
+                folder_id="folder-compiler",
+            )
+            habit_task = TaskModel(
+                source="clickup",
+                external_id="h-guitar",
+                title="Guitar practice",
+                project_external_id="list-habits",
+                project_name="Habits",
+                due_date=datetime.now(timezone.utc).date().isoformat(),
+            )
+            learning_task = TaskModel(
+                source="clickup",
+                external_id="l-ssa",
+                title="SSA Form",
+                status_label="In Progress",
+                project_external_id="list-compiler",
+                project_name="Topics",
+                labels=["ch-2"],
+                order_index=1.0,
+            )
+            session.add_all([habit_proj, learning_proj, real_task, mandatory_task, habit_task, learning_task])
             session.commit()
             real_task_id = real_task.id
             mandatory_id = mandatory_task.id
-            habit_id = habit.id
-            goal_id = goal.id
-            topic_id = topic.id
+            habit_task_id = habit_task.id
+            learning_task_id = learning_task.id
 
         # GET /plan never invokes the LLM.
         cached = client.get("/api/v1/planning/plan", headers=headers).json()
@@ -164,10 +194,10 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
                 },
                 {
                     "recommendation_type": "project_task",
-                    "title": "Duplicate mandatory",
-                    "reason": "Already mandatory.",
-                    "associated_task_id": mandatory_id,
-                    "priority": "high",
+                    "title": "Cross-pool habit leak",
+                    "reason": "Should be rejected from tasks pool.",
+                    "associated_task_id": habit_task_id,
+                    "priority": "medium",
                 },
                 {
                     "recommendation_type": "project_task",
@@ -180,14 +210,14 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
             "habits": [
                 {
                     "title": "Fake habit",
-                    "reason": "Not configured.",
-                    "associated_habit_id": "fake-habit",
+                    "reason": "Not in ClickUp Habits list.",
+                    "associated_task_id": real_task_id,
                     "priority": "medium",
                 },
                 {
-                    "title": "Guitar session",
-                    "reason": "0/3 sessions completed this week.",
-                    "associated_habit_id": habit_id,
+                    "title": "Guitar practice",
+                    "reason": "Scheduled for today in Habits.",
+                    "associated_task_id": habit_task_id,
                     "priority": "medium",
                 },
             ],
@@ -195,19 +225,16 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
                 {
                     "recommendation_type": "learning",
                     "title": "Hallucinated topic",
-                    "reason": "Not in roadmap.",
-                    "associated_learning_goal_id": goal_id,
-                    "associated_learning_topic_id": "fake-topic",
+                    "reason": "Not in loaf learning folders.",
+                    "associated_task_id": "fake-topic",
                     "priority": "medium",
                 },
                 {
                     "recommendation_type": "continuity",
                     "title": "SSA Form",
-                    "reason": "Continue your in-progress Compiler Design topic.",
-                    "associated_learning_goal_id": goal_id,
-                    "associated_learning_topic_id": topic_id,
+                    "reason": "Continue your in-progress Compiler Design subtopic.",
+                    "associated_task_id": learning_task_id,
                     "priority": "medium",
-                    "estimated_effort": "45m",
                 },
             ],
         }
@@ -220,10 +247,12 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
         plan = refreshed.json()
         assert plan["source"] == "llm"
         assert plan["tasks_section"]["primary"]["associated_task_id"] == real_task_id
-        assert plan["habits_section"]["primary"]["associated_habit_id"] == habit_id
-        assert plan["learning_section"]["primary"]["associated_learning_topic_id"] == topic_id
+        assert plan["habits_section"]["primary"]["associated_task_id"] == habit_task_id
+        assert plan["learning_section"]["primary"]["associated_task_id"] == learning_task_id
+        assert plan["learning_section"]["primary"]["subject_name"] == "Compiler Design"
+        assert plan["learning_section"]["primary"]["chapter_tag"] == "ch-2"
 
-        # Feedback "yes" on habit MUST NOT record a session or mark anything complete!
+        # Feedback "yes" MUST NOT complete any ClickUp task!
         habit_rec_id = plan["habits_section"]["primary"]["id"]
         fb_yes = client.post(
             f"/api/v1/planning/recommendations/{habit_rec_id}/feedback",
@@ -232,10 +261,9 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
         )
         assert fb_yes.status_code == 200
         assert fb_yes.json()["status"] == "accepted"
-        habit_after = client.get(f"/api/v1/habits/{habit_id}", headers=headers).json()
-        assert habit_after["stats"]["completed_this_week"] == 0
+        assert fake_clickup.complete_calls == []
 
-        # Dismiss learning with simple "no" — must NOT modify tasks, goals, or topics.
+        # Dismiss learning with simple "no" — must NOT modify tasks.
         learning_rec_id = plan["learning_section"]["primary"]["id"]
         fb = client.post(
             f"/api/v1/planning/recommendations/{learning_rec_id}/feedback",
@@ -247,7 +275,7 @@ def test_llm_validation_rejects_hallucinations_and_feedback_suppresses_dismissed
         assert fake_clickup.complete_calls == []
         assert fake_todoist.complete_calls == []
 
-        # Next refresh suppresses the dismissed learning topic.
+        # Next refresh suppresses the dismissed learning subtopic.
         plan2 = client.post(
             "/api/v1/planning/refresh?sync_wait=true",
             json={"force": True},

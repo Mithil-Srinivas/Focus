@@ -1,7 +1,8 @@
-"""Three independent recommendation pipelines (Tasks + ClickUp Docs, Habits, Learning).
+"""Three independent recommendation pipelines backed directly by ClickUp + Todoist:
 
-Never ranks tasks, habits, and learning goals against each other as interchangeable items.
-Each section validates strictly against its own candidates and falls back independently.
+1. Tasks & Projects (+ relevant read-only ClickUp Project Docs)
+2. Habits (weekly recurring ClickUp tasks in `loaf`)
+3. Learning (subject folders in `loaf` with ordered subtopics & chapter-tag rotation)
 """
 
 import logging
@@ -12,8 +13,8 @@ from pydantic import ValidationError
 from app.ai.context_manager import PlanningContext, _status_sort_rank
 from app.ai.llm_provider import LLMProvider, LLMUnavailableError
 from app.ai.schemas import (
-    LLMLearningDraft,
     LLMHabitDraft,
+    LLMLearningDraft,
     LLMPlanOutput,
     LLMTaskDraft,
     RecommendationSection,
@@ -27,12 +28,12 @@ _SYSTEM_PROMPT = """Return JSON ONLY.
 Pick recommendations inside THREE SEPARATE sections using ONLY the supplied data. Never mix sections.
 
 Schema:
-{"tasks":[{"recommendation_type":"project_task|continuity|workload_reduction","title":"Short actionable task","reason":"1 sentence why","associated_task_id":"id or null","priority":"high|medium|low","estimated_effort":"30m or null"}],"habits":[{"title":"Short habit session","reason":"1 sentence why","associated_habit_id":"id","priority":"high|medium|low","estimated_effort":"20m or null"}],"learning":[{"recommendation_type":"learning|continuity|variety","title":"Specific next topic","reason":"1 sentence why","associated_learning_goal_id":"goal_id","associated_learning_topic_id":"topic_id","priority":"high|medium|low","estimated_effort":"45m or null"}]}
+{"tasks":[{"recommendation_type":"project_task|continuity|workload_reduction","title":"Short actionable task","reason":"1 sentence why","associated_task_id":"id or null","priority":"high|medium|low","estimated_effort":"30m or null"}],"habits":[{"title":"Habit task title","reason":"1 sentence why","associated_task_id":"id","priority":"high|medium|low","estimated_effort":"20m or null"}],"learning":[{"recommendation_type":"learning|continuity|variety","title":"Specific subtopic title","reason":"1 sentence why","associated_task_id":"id","priority":"high|medium|low","estimated_effort":"45m or null"}]}
 
 General rules:
 - Return at most 1 best pick per section (up to 2 only if clearly useful). Empty list [] is valid if no candidate fits.
-- Copy every ID verbatim from its own candidate list. Never invent IDs, tasks, habits, topics, deadlines, or progress.
-- Never modify tasks, habits, roadmaps, or learning progress.
+- Copy every associated_task_id verbatim from its own candidate list. Never invent IDs, tasks, habits, topics, deadlines, or progress.
+- Never modify tasks, deadlines, statuses, or lists.
 - Skip avoid_keys. Prefer quality over quantity.
 - Recent activity is supporting context, not proof that a task is relevant.
 - Reasons must explain a concrete connection using only the supplied data. Never fabricate progress, upcoming work, or project relationships.
@@ -46,12 +47,11 @@ Section 1 — tasks (use task_candidates and project_docs):
 - If workload.mandatory_count>=4 or workload.overdue_count>=2, prefer a single workload_reduction item.
 
 Section 2 — habits (use habit_candidates ONLY):
-- Recommend habits needing attention this week (due_today or behind, or longest since last session).
-- Respect weekly targets; do not recommend habits not listed in habit_candidates.
+- Prefer overdue or due_today recurring habits, or habits not completed recently.
 
 Section 3 — learning (use learning_candidates ONLY):
-- Recommend the specific topic_id supplied (never invent broad subjects or new topics).
-- Prefer continue_last_session and continue_in_progress over switching goals. Do not force variety."""
+- Prefer continue_in_progress and continue_chapter first; when a chapter is finished (rotate_subject), pick the rotated subject to keep variety across subjects.
+- Never invent subtopics outside learning_candidates."""
 
 
 @dataclass(frozen=True)
@@ -185,7 +185,7 @@ def build_deterministic_task_recs(
 
 
 # ---------------------------------------------------------------------------
-# Independent Section 2: Habits (weekly targets & recorded sessions)
+# Independent Section 2: Habits (ClickUp recurring tasks in `loaf`)
 # ---------------------------------------------------------------------------
 
 
@@ -202,31 +202,27 @@ def validate_habit_drafts(
     for draft in drafts:
         if len(validated) >= max_items:
             break
-        habit_id = (draft.associated_habit_id or "").strip() or None
-        if not habit_id or habit_id not in ctx.valid_habit_ids:
-            logger.info("Rejected habit recommendation with invalid habit_id=%s", habit_id)
+        task_id = (draft.associated_task_id or "").strip() or None
+        if not task_id or task_id not in ctx.valid_habit_task_ids:
+            logger.info("Rejected habit recommendation with invalid task_id=%s", task_id)
             continue
-        subject_key = f"habit:{habit_id}"
+        subject_key = f"task:{task_id}"
         if subject_key in ctx.recently_dismissed_keys or subject_key in seen:
             continue
         seen.add(subject_key)
 
-        habit = ctx.habit_by_id[habit_id]
-        effort = draft.estimated_effort or (
-            f"{habit.estimated_duration_minutes}m" if habit.estimated_duration_minutes else None
-        )
         validated.append(
             ValidatedRecommendation(
                 section=RecommendationSection.HABITS,
                 recommendation_type=RecommendationType.HABIT,
                 title=draft.title.strip(),
                 reason=draft.reason.strip(),
-                associated_task_id=None,
-                associated_habit_id=habit_id,
+                associated_task_id=task_id,
+                associated_habit_id=None,
                 associated_learning_goal_id=None,
                 associated_learning_topic_id=None,
                 priority=draft.priority,
-                estimated_effort=effort,
+                estimated_effort=draft.estimated_effort,
                 subject_key=subject_key,
                 origin=origin,
             )
@@ -241,41 +237,37 @@ def build_deterministic_habit_recs(
 ) -> list[ValidatedRecommendation]:
     drafts: list[LLMHabitDraft] = []
     for h in ctx.habit_candidates[:max_items]:
-        progress = f"{h.completed_this_week}/{h.weekly_target} this week"
-        if h.pace_status == "due_today":
-            reason = f"{progress} — a session today keeps you on track for this week."
+        if h.pace_status == "overdue":
+            reason = f"Recurring habit overdue (was due {h.due_date})."
             prio = "high"
-        elif h.pace_status == "behind":
-            gap = (
-                f" Last done {h.days_since_last_session}d ago."
-                if h.days_since_last_session is not None
-                else ""
-            )
-            reason = f"{progress} — slightly behind pace.{gap}"
+        elif h.pace_status == "due_today":
+            reason = "Scheduled for today in your Habits list."
+            prio = "high"
+        elif h.pace_status == "due_soon":
+            reason = f"Coming up soon (due {h.due_date})."
             prio = "medium"
         else:
             gap = (
-                f" Last done {h.days_since_last_session}d ago."
-                if h.days_since_last_session is not None
+                f" Last completed {h.days_since_last_completed}d ago."
+                if h.days_since_last_completed is not None
                 else ""
             )
-            reason = f"{progress} — on track.{gap}"
+            reason = f"Recurring habit ({h.completed_this_week} done this week).{gap}"
             prio = "low"
 
         drafts.append(
             LLMHabitDraft(
-                title=h.name,
+                title=h.title,
                 reason=reason,
-                associated_habit_id=h.id,
+                associated_task_id=h.task_id,
                 priority=prio,  # type: ignore[arg-type]
-                estimated_effort=f"{h.estimated_duration_minutes}m" if h.estimated_duration_minutes else None,
             )
         )
     return validate_habit_drafts(drafts, ctx, max_items=max_items, origin="deterministic")
 
 
 # ---------------------------------------------------------------------------
-# Independent Section 3: Learning (manual roadmaps, prerequisites, continuity)
+# Independent Section 3: Learning (ClickUp folders in `loaf`, chapter tags)
 # ---------------------------------------------------------------------------
 
 
@@ -292,18 +284,11 @@ def validate_learning_drafts(
     for draft in drafts:
         if len(validated) >= max_items:
             break
-        goal_id = (draft.associated_learning_goal_id or "").strip() or None
-        topic_id = (draft.associated_learning_topic_id or "").strip() or None
-        if not topic_id or topic_id not in ctx.valid_learning_topic_ids:
-            logger.info("Rejected learning recommendation with invalid topic_id=%s", topic_id)
+        task_id = (draft.associated_task_id or "").strip() or None
+        if not task_id or task_id not in ctx.valid_learning_task_ids:
+            logger.info("Rejected learning recommendation with invalid task_id=%s", task_id)
             continue
-        candidate = ctx.learning_by_topic[topic_id]
-        if goal_id and goal_id != candidate.goal_id:
-            logger.info("Rejected learning recommendation with mismatched goal_id=%s", goal_id)
-            continue
-        goal_id = candidate.goal_id
-
-        subject_key = f"learning_topic:{topic_id}"
+        subject_key = f"task:{task_id}"
         if subject_key in ctx.recently_dismissed_keys or subject_key in seen:
             continue
         seen.add(subject_key)
@@ -314,10 +299,10 @@ def validate_learning_drafts(
                 recommendation_type=RecommendationType(draft.recommendation_type),
                 title=draft.title.strip(),
                 reason=draft.reason.strip(),
-                associated_task_id=None,
+                associated_task_id=task_id,
                 associated_habit_id=None,
-                associated_learning_goal_id=goal_id,
-                associated_learning_topic_id=topic_id,
+                associated_learning_goal_id=None,
+                associated_learning_topic_id=None,
                 priority=draft.priority,
                 estimated_effort=draft.estimated_effort,
                 subject_key=subject_key,
@@ -334,38 +319,36 @@ def build_deterministic_learning_recs(
 ) -> list[ValidatedRecommendation]:
     drafts: list[LLMLearningDraft] = []
     for c in ctx.learning_candidates[:max_items]:
-        scope = f"{c.goal_name} › {c.parent_title}" if c.parent_title else c.goal_name
-        if c.selection_reason == "continue_last_session":
-            reason = f"Continue your in-progress topic from your last {c.goal_name} session."
+        ch_part = f" ({c.chapter_tag})" if c.chapter_tag else ""
+        if c.selection_reason == "continue_in_progress":
+            reason = f"Continue your in-progress subtopic in {c.subject_name}{ch_part}."
             rec_type = "continuity"
             prio = "high"
-        elif c.selection_reason == "continue_in_progress":
-            reason = f"In progress in {scope}. Finishing it maintains continuity."
+        elif c.selection_reason == "continue_chapter":
+            reason = f"Next subtopic in {c.subject_name}{ch_part} to finish the current chapter."
             rec_type = "continuity"
             prio = "medium"
-        elif c.selection_reason == "neglected_goal":
-            when = (
-                f"{c.days_since_last_session}d ago"
-                if c.days_since_last_session is not None
-                else "not started yet"
+        elif c.selection_reason == "rotate_subject":
+            gap = (
+                f" (last studied {c.days_since_last_study}d ago)"
+                if c.days_since_last_study is not None
+                else ""
             )
-            reason = f"Next eligible topic in {scope} (last studied: {when})."
+            reason = f"Finished your previous chapter — switching to {c.subject_name}{ch_part}{gap}."
             rec_type = "variety"
-            prio = "low"
-        else:
-            reason = f"Next eligible topic in your {scope} roadmap (all prerequisites met)."
-            rec_type = "learning"
             prio = "medium"
+        else:
+            reason = f"Next ordered subtopic in {c.subject_name}{ch_part}."
+            rec_type = "learning"
+            prio = "low"
 
         drafts.append(
             LLMLearningDraft(
                 recommendation_type=rec_type,  # type: ignore[arg-type]
                 title=c.topic_title,
                 reason=reason,
-                associated_learning_goal_id=c.goal_id,
-                associated_learning_topic_id=c.topic_id,
+                associated_task_id=c.task_id,
                 priority=prio,  # type: ignore[arg-type]
-                estimated_effort="45m",
             )
         )
     return validate_learning_drafts(drafts, ctx, max_items=max_items, origin="deterministic")
@@ -385,10 +368,6 @@ class ThreePoolResult:
     section_sources: dict[RecommendationSection, str]
     error: str | None = None
 
-    @property
-    def all_recommendations(self) -> list[ValidatedRecommendation]:
-        return [*self.tasks, *self.habits, *self.learning]
-
 
 async def generate_recommendations(
     ctx: PlanningContext,
@@ -396,10 +375,7 @@ async def generate_recommendations(
     llm_provider: LLMProvider | None,
     max_per_section: int = 3,
 ) -> ThreePoolResult:
-    """Run 3 independent pipelines using one compact LLM call when configured, else deterministic.
-
-    If a section has invalid LLM output, only THAT section falls back cleanly.
-    """
+    """Run 3 independent pipelines using one compact LLM call when configured, else deterministic."""
     has_any_candidates = bool(
         ctx.candidate_tasks or ctx.habit_candidates or ctx.learning_candidates
     )
@@ -412,7 +388,6 @@ async def generate_recommendations(
             )
             parsed = LLMPlanOutput.model_validate(raw_json)
 
-            # Validate Tasks independently; supplement with deterministic alternatives only if invalid.
             task_valid = validate_task_drafts(
                 parsed.tasks, ctx, max_items=max_per_section, origin="llm"
             )
@@ -423,7 +398,6 @@ async def generate_recommendations(
                 tasks_out = task_valid
                 tasks_src = "llm"
 
-            # Validate Habits independently.
             habit_valid = validate_habit_drafts(
                 parsed.habits, ctx, max_items=max_per_section, origin="llm"
             )
@@ -434,7 +408,6 @@ async def generate_recommendations(
                 habits_out = habit_valid
                 habits_src = "llm"
 
-            # Validate Learning independently.
             learning_valid = validate_learning_drafts(
                 parsed.learning, ctx, max_items=max_per_section, origin="llm"
             )

@@ -55,6 +55,10 @@ class Settings(BaseSettings):
 
     # Dedicated ClickUp list ID strictly reserved for AI planning memory (goals, activity, summaries)
     clickup_ai_memory_list_id: str | None = None
+    # ClickUp `loaf` space containing Habits list and Learning subject folders
+    clickup_loaf_space_name: str = "loaf"
+    clickup_learning_space_id: str | None = None
+    clickup_habits_list_id: str | None = None
     ai_plan_cooldown_seconds: int = Field(default=1800, ge=0)  # 30 min default
     ai_max_recommendations: int = Field(default=3, ge=1, le=5)
 
@@ -66,6 +70,8 @@ class Settings(BaseSettings):
         "default_todoist_project_id",
         "default_clickup_list_id",
         "clickup_ai_memory_list_id",
+        "clickup_learning_space_id",
+        "clickup_habits_list_id",
         mode="before",
     )
     @classmethod

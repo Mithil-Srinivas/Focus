@@ -172,28 +172,16 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onLogHabitSession = { habitId ->
+                    onCompleteRecTask = { taskId ->
                         scope.launch {
-                            val outcome = app.repository.logHabitSession(habitId)
+                            val outcome = app.repository.completeTask(taskId, null)
+                            snapshot = app.repository.getCachedSnapshot()
                             dailyPlan = app.repository.getCachedPlan()
                             val msg = when (outcome) {
                                 is ActionOutcome.Success -> outcome.message
+                                is ActionOutcome.QueuedOffline -> outcome.message
+                                is ActionOutcome.Conflict -> outcome.message
                                 is ActionOutcome.Error -> outcome.message
-                                else -> null
-                            }
-                            if (!msg.isNullOrBlank()) {
-                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    },
-                    onLogLearningSession = { goalId, topicId ->
-                        scope.launch {
-                            val outcome = app.repository.logLearningSession(goalId, topicId)
-                            dailyPlan = app.repository.getCachedPlan()
-                            val msg = when (outcome) {
-                                is ActionOutcome.Success -> outcome.message
-                                is ActionOutcome.Error -> outcome.message
-                                else -> null
                             }
                             if (!msg.isNullOrBlank()) {
                                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
@@ -264,8 +252,7 @@ private fun MainScreen(
     onSelectView: (WidgetView) -> Unit,
     onRefresh: () -> Unit,
     onRecommendationFeedback: (String, String) -> Unit,
-    onLogHabitSession: (String) -> Unit,
-    onLogLearningSession: (String, String?) -> Unit,
+    onCompleteRecTask: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onQuickCapture: () -> Unit,
     onComplete: (TaskDto) -> Unit,
@@ -446,8 +433,7 @@ private fun MainScreen(
                                         RecommendationCard(
                                             rec = rec,
                                             onFeedback = onRecommendationFeedback,
-                                            onLogHabit = onLogHabitSession,
-                                            onLogLearning = onLogLearningSession,
+                                            onCompleteRecTask = onCompleteRecTask,
                                             onOpenUrl = { url ->
                                                 if (!url.isNullOrBlank()) {
                                                     runCatching {
@@ -485,15 +471,10 @@ private fun MainScreen(
                                                     fontSize = 13.sp,
                                                     modifier = Modifier.weight(1f),
                                                 )
-                                                val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
-                                                val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
-                                                if (rec.section == "habits" && habitId != null) {
-                                                    TextButton(onClick = { onLogHabitSession(habitId) }) {
-                                                        Text("Log")
-                                                    }
-                                                } else if (rec.section == "learning" && goalId != null) {
-                                                    TextButton(onClick = { onLogLearningSession(goalId, rec.associatedLearningTopicId) }) {
-                                                        Text("Log")
+                                                val taskId = rec.associatedTaskId?.takeIf { it.isNotBlank() }
+                                                if ((rec.section == "habits" || rec.section == "learning") && taskId != null) {
+                                                    TextButton(onClick = { onCompleteRecTask(taskId) }) {
+                                                        Text("Done")
                                                     }
                                                 }
                                             }
@@ -597,8 +578,7 @@ private fun MainScreen(
 private fun RecommendationCard(
     rec: RecommendationDto,
     onFeedback: (String, String) -> Unit,
-    onLogHabit: (String) -> Unit,
-    onLogLearning: (String, String?) -> Unit,
+    onCompleteRecTask: (String) -> Unit,
     onOpenUrl: (String?) -> Unit,
 ) {
     Surface(
@@ -612,11 +592,13 @@ private fun RecommendationCard(
             Text(rec.title, color = FocusText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(rec.reason, color = FocusMuted, fontSize = 12.5.sp)
-            val goalName = rec.associatedLearningGoalName
+            val subjectName = rec.subjectName
+            val chapterTag = rec.chapterTag
             val docUsed = rec.projectDocUsed
             val effort = rec.estimatedEffort
             val meta = buildList {
-                if (!goalName.isNullOrBlank()) add(goalName)
+                if (!subjectName.isNullOrBlank()) add(subjectName)
+                if (!chapterTag.isNullOrBlank()) add(chapterTag)
                 if (!docUsed.isNullOrBlank()) add("Doc: $docUsed")
                 if (!effort.isNullOrBlank()) add(effort)
             }.joinToString(" · ")
@@ -626,15 +608,10 @@ private fun RecommendationCard(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val habitId = rec.associatedHabitId?.takeIf { it.isNotBlank() }
-                val goalId = rec.associatedLearningGoalId?.takeIf { it.isNotBlank() }
-                if (rec.section == "habits" && habitId != null) {
-                    TextButton(onClick = { onLogHabit(habitId) }) {
-                        Text("Log", color = FocusText)
-                    }
-                } else if (rec.section == "learning" && goalId != null) {
-                    TextButton(onClick = { onLogLearning(goalId, rec.associatedLearningTopicId) }) {
-                        Text("Log", color = FocusText)
+                val taskId = rec.associatedTaskId?.takeIf { it.isNotBlank() }
+                if ((rec.section == "habits" || rec.section == "learning") && taskId != null) {
+                    TextButton(onClick = { onCompleteRecTask(taskId) }) {
+                        Text("Done", color = FocusText)
                     }
                 }
                 Button(onClick = { onFeedback(rec.id, "yes") }) {

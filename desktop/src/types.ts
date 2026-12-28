@@ -151,6 +151,8 @@ export interface Recommendation {
   associated_learning_goal_name: string | null;
   associated_learning_topic_id: string | null;
   associated_learning_topic_title: string | null;
+  subject_name?: string | null;
+  chapter_tag?: string | null;
   project_doc_used: string | null;
   priority: "high" | "medium" | "low";
   estimated_effort: string | null;

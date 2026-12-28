@@ -118,6 +118,14 @@ def _normalize_task(raw: dict[str, Any]) -> ExternalTask:
     description = raw.get("text_content") or raw.get("description") or None
     url = raw.get("url") or f"https://app.clickup.com/t/{task_id}"
 
+    order_index: float | None = None
+    raw_order = raw.get("orderindex")
+    if raw_order is not None:
+        try:
+            order_index = float(str(raw_order).strip())
+        except (TypeError, ValueError):
+            order_index = None
+
     return ExternalTask(
         source=TaskSource.CLICKUP,
         external_id=task_id,
@@ -133,6 +141,7 @@ def _normalize_task(raw: dict[str, Any]) -> ExternalTask:
         project_external_id=project_external_id,
         project_name=project_name,
         labels=labels,
+        order_index=order_index,
         external_url=url,
         external_updated_at=updated_at,
     )
@@ -312,6 +321,36 @@ class ClickUpProvider:
                     if data.get("last_page", True) or not raw_tasks:
                         break
         return tasks
+
+    async def fetch_closed_tasks_for_lists(self, list_ids: list[str]) -> list[ExternalTask]:
+        """Fetch recently closed tasks strictly for targeted ClickUp lists (e.g. `loaf` Habits & Learning)."""
+        if not list_ids:
+            return []
+        headers = self._require_headers()
+        closed_tasks: list[ExternalTask] = []
+        async with self._make_client() as client:
+            for list_id in list_ids:
+                try:
+                    data = await request_json(
+                        client,
+                        source=self.source,
+                        method="GET",
+                        url=f"{self._base_url}/list/{list_id}/task",
+                        headers=headers,
+                        params={
+                            "page": "0",
+                            "include_closed": "true",
+                            "subtasks": "true",
+                        },
+                    )
+                except Exception:
+                    continue
+                raw_tasks = data.get("tasks") if isinstance(data, dict) else []
+                for raw in raw_tasks or []:
+                    norm = _normalize_task(raw)
+                    if norm.is_completed:
+                        closed_tasks.append(norm)
+        return closed_tasks
 
     async def create_task(self, payload: CreateExternalTask) -> ExternalTask:
         headers = self._require_headers()

@@ -24,10 +24,7 @@ interface TodaysFocusCardProps {
   onRefresh: () => void;
   onFeedback: (recId: string, decision: "yes" | "no") => void;
   onOpenExternal: (url: string) => void;
-  onLogHabitSession: (habitId: string) => void;
-  onLogLearningSession: (goalId: string, topicId: string | null) => void;
-  onOpenHabits: () => void;
-  onOpenLearning: () => void;
+  onCompleteTask: (taskId: string) => void;
 }
 
 function RecommendationItem({
@@ -35,16 +32,18 @@ function RecommendationItem({
   busy,
   onFeedback,
   onOpenExternal,
-  onLogHabitSession,
-  onLogLearningSession,
+  onCompleteTask,
 }: {
   rec: Recommendation;
   busy: boolean;
   onFeedback: (recId: string, decision: "yes" | "no") => void;
   onOpenExternal: (url: string) => void;
-  onLogHabitSession: (habitId: string) => void;
-  onLogLearningSession: (goalId: string, topicId: string | null) => void;
+  onCompleteTask: (taskId: string) => void;
 }) {
+  const canCompleteClickUpTask =
+    (rec.section === "habits" || rec.section === "learning") &&
+    Boolean(rec.associated_task_id);
+
   return (
     <div className="focus-rec-item">
       <div className="focus-rec-head">
@@ -53,7 +52,7 @@ function RecommendationItem({
           <button
             type="button"
             className="icon-btn"
-            title="Open associated task"
+            title="Open task in ClickUp"
             onClick={() => onOpenExternal(rec.associated_task_url!)}
           >
             <ExternalLink size={12} />
@@ -63,9 +62,8 @@ function RecommendationItem({
       <div className="focus-rec-reason">{rec.reason}</div>
       <div className="focus-rec-footer">
         <div className="focus-rec-tags">
-          {rec.associated_learning_goal_name && (
-            <span className="project-chip">{rec.associated_learning_goal_name}</span>
-          )}
+          {rec.subject_name && <span className="project-chip">{rec.subject_name}</span>}
+          {rec.chapter_tag && <span className="project-chip">{rec.chapter_tag}</span>}
           {rec.project_doc_used && (
             <span className="project-chip" title={`Context from ClickUp Doc: ${rec.project_doc_used}`}>
               Doc
@@ -76,33 +74,16 @@ function RecommendationItem({
           )}
         </div>
         <div className="focus-rec-actions">
-          {rec.section === "habits" && rec.associated_habit_id && (
+          {canCompleteClickUpTask && (
             <button
               type="button"
               className="focus-btn log"
               disabled={busy}
-              title="Record completed session"
-              onClick={() => onLogHabitSession(rec.associated_habit_id!)}
+              title="Mark complete in ClickUp"
+              onClick={() => onCompleteTask(rec.associated_task_id!)}
             >
               <CheckCircle2 size={11} />
-              Log
-            </button>
-          )}
-          {rec.section === "learning" && rec.associated_learning_goal_id && (
-            <button
-              type="button"
-              className="focus-btn log"
-              disabled={busy}
-              title="Record study session"
-              onClick={() =>
-                onLogLearningSession(
-                  rec.associated_learning_goal_id!,
-                  rec.associated_learning_topic_id
-                )
-              }
-            >
-              <CheckCircle2 size={11} />
-              Log
+              Done
             </button>
           )}
           <button
@@ -143,9 +124,7 @@ function FocusSectionBlock({
   onToggle,
   onFeedback,
   onOpenExternal,
-  onLogHabitSession,
-  onLogLearningSession,
-  onManage,
+  onCompleteTask,
 }: {
   sectionData: RecommendationSectionData;
   expanded: boolean;
@@ -153,9 +132,7 @@ function FocusSectionBlock({
   onToggle: () => void;
   onFeedback: (recId: string, decision: "yes" | "no") => void;
   onOpenExternal: (url: string) => void;
-  onLogHabitSession: (habitId: string) => void;
-  onLogLearningSession: (goalId: string, topicId: string | null) => void;
-  onManage?: () => void;
+  onCompleteTask: (taskId: string) => void;
 }) {
   const meta = SECTION_META[sectionData.section];
   const Icon = meta.icon;
@@ -173,11 +150,6 @@ function FocusSectionBlock({
           {altCount > 0 && <span className="focus-pool-count">+{altCount}</span>}
           {sectionData.source === "llm" && <span className="focus-origin">AI</span>}
         </button>
-        {onManage && (
-          <button type="button" className="focus-pool-manage" onClick={onManage}>
-            Manage
-          </button>
-        )}
       </div>
 
       {/* Collapsed shows only 1 recommended item per section */}
@@ -188,8 +160,7 @@ function FocusSectionBlock({
             busy={busy}
             onFeedback={onFeedback}
             onOpenExternal={onOpenExternal}
-            onLogHabitSession={onLogHabitSession}
-            onLogLearningSession={onLogLearningSession}
+            onCompleteTask={onCompleteTask}
           />
           {expanded &&
             sectionData.alternatives.map((alt) => (
@@ -199,8 +170,7 @@ function FocusSectionBlock({
                 busy={busy}
                 onFeedback={onFeedback}
                 onOpenExternal={onOpenExternal}
-                onLogHabitSession={onLogHabitSession}
-                onLogLearningSession={onLogLearningSession}
+                onCompleteTask={onCompleteTask}
               />
             ))}
         </div>
@@ -218,31 +188,18 @@ function FocusSectionBlock({
               >
                 ✓ {rec.title}
               </button>
-              {rec.section === "habits" && rec.associated_habit_id && (
-                <button
-                  type="button"
-                  className="focus-btn log"
-                  disabled={busy}
-                  onClick={() => onLogHabitSession(rec.associated_habit_id!)}
-                >
-                  Log
-                </button>
-              )}
-              {rec.section === "learning" && rec.associated_learning_goal_id && (
-                <button
-                  type="button"
-                  className="focus-btn log"
-                  disabled={busy}
-                  onClick={() =>
-                    onLogLearningSession(
-                      rec.associated_learning_goal_id!,
-                      rec.associated_learning_topic_id
-                    )
-                  }
-                >
-                  Log
-                </button>
-              )}
+              {(rec.section === "habits" || rec.section === "learning") &&
+                rec.associated_task_id && (
+                  <button
+                    type="button"
+                    className="focus-btn log"
+                    disabled={busy}
+                    title="Mark complete in ClickUp"
+                    onClick={() => onCompleteTask(rec.associated_task_id!)}
+                  >
+                    Done
+                  </button>
+                )}
             </div>
           ))}
         </div>
@@ -261,10 +218,7 @@ export function TodaysFocusCard({
   onRefresh,
   onFeedback,
   onOpenExternal,
-  onLogHabitSession,
-  onLogLearningSession,
-  onOpenHabits,
-  onOpenLearning,
+  onCompleteTask,
 }: TodaysFocusCardProps) {
   const [expanded, setExpanded] = useState<Record<RecommendationSection, boolean>>({
     tasks: false,
@@ -288,7 +242,7 @@ export function TodaysFocusCard({
     alternatives: [],
     accepted: [],
     source: null,
-    empty_reason: "No learning goals yet.",
+    empty_reason: "No open subtopics in ClickUp learning folders.",
   };
   const habitsSection: RecommendationSectionData = plan.habits_section ?? {
     section: "habits",
@@ -296,7 +250,7 @@ export function TodaysFocusCard({
     alternatives: [],
     accepted: [],
     source: null,
-    empty_reason: "No habits yet.",
+    empty_reason: "No habits due in ClickUp right now.",
   };
 
   const mandatoryCount = plan.mandatory_tasks.length;
@@ -339,8 +293,7 @@ export function TodaysFocusCard({
           onToggle={() => toggle("tasks")}
           onFeedback={onFeedback}
           onOpenExternal={onOpenExternal}
-          onLogHabitSession={onLogHabitSession}
-          onLogLearningSession={onLogLearningSession}
+          onCompleteTask={onCompleteTask}
         />
 
         <FocusSectionBlock
@@ -350,9 +303,7 @@ export function TodaysFocusCard({
           onToggle={() => toggle("learning")}
           onFeedback={onFeedback}
           onOpenExternal={onOpenExternal}
-          onLogHabitSession={onLogHabitSession}
-          onLogLearningSession={onLogLearningSession}
-          onManage={onOpenLearning}
+          onCompleteTask={onCompleteTask}
         />
 
         <FocusSectionBlock
@@ -362,9 +313,7 @@ export function TodaysFocusCard({
           onToggle={() => toggle("habits")}
           onFeedback={onFeedback}
           onOpenExternal={onOpenExternal}
-          onLogHabitSession={onLogHabitSession}
-          onLogLearningSession={onLogLearningSession}
-          onManage={onOpenHabits}
+          onCompleteTask={onCompleteTask}
         />
       </div>
     </section>
